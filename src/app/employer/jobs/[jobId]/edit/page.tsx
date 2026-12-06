@@ -8,9 +8,28 @@ import { isSupabaseConfigured } from "@/lib/supabase/env";
 
 export const metadata: Metadata = { title: "Edit vacancy" };
 export const dynamic = "force-dynamic";
+
 export default async function EditVacancyPage({ params }: { params: Promise<{ jobId: string }> }) {
   const { jobId } = await params;
-  if (!isSupabaseConfigured()) redirect("/login"); const current = await getAuthenticatedProfile();
-  if (!current) redirect("/login"); if (current.profile.role !== "employer") redirect("/dashboard"); if (!current.profile.onboarding_completed_at) redirect("/onboarding");
-  return <main className="min-h-screen px-5 py-6 sm:px-8"><div className="mx-auto max-w-4xl"><MarketplaceHeader employer /><Link href="/employer/jobs" className="mt-8 inline-block text-sm font-medium text-emerald-800">← Your vacancies</Link><h1 className="mt-3 text-3xl font-semibold tracking-tight">Edit vacancy</h1><p className="mt-2 text-sm leading-6 text-slate-600">Update shift, location and compensation information.</p><VacancyForm jobId={jobId} /></div></main>;
+  if (!isSupabaseConfigured()) redirect("/login");
+  const current = await getAuthenticatedProfile();
+  if (!current) redirect("/login");
+  if (current.profile.role !== "employer") redirect("/dashboard");
+  if (!current.profile.onboarding_completed_at) redirect("/onboarding");
+
+  return (
+    <div className="min-h-screen bg-[#f8faf8] pb-20 sm:pb-10">
+      <MarketplaceHeader employer userName={current.profile.full_name} />
+      <main className="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8">
+        <Link href="/employer/jobs" className="inline-block text-sm font-semibold text-emerald-700 hover:underline">
+          ← Your vacancies
+        </Link>
+        <h1 className="mt-3 text-3xl font-bold tracking-tight text-slate-950">Edit vacancy</h1>
+        <p className="mt-2 text-sm leading-6 text-slate-600">
+          Update shift, location and compensation information.
+        </p>
+        <VacancyForm jobId={jobId} />
+      </main>
+    </div>
+  );
 }

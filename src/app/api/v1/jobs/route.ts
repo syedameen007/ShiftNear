@@ -103,7 +103,7 @@ export async function POST(request: NextRequest) {
       owner_id: context.user.id,
       business_id: business.id,
       business_name_snapshot: business.name,
-      employer_verified_snapshot: false,
+      employer_verified_snapshot: business.verification_status === "VERIFIED",
       category_id: category.id,
       title: input.title,
       description: input.description,

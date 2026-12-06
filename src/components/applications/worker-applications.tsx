@@ -23,11 +23,22 @@ type ApplicationItem = {
 const pageSize = 20;
 
 const statusStyles: Record<ApplicationStatus, string> = {
-  APPLIED: "bg-blue-50 text-blue-900", SHORTLISTED: "bg-violet-50 text-violet-900", SELECTED: "bg-emerald-50 text-emerald-900",
-  REJECTED: "bg-slate-100 text-slate-700", WITHDRAWN: "bg-amber-50 text-amber-900",
+  APPLIED: "bg-blue-50 text-blue-900",
+  VIEWED: "bg-sky-50 text-sky-900",
+  SHORTLISTED: "bg-violet-50 text-violet-900",
+  SELECTED: "bg-emerald-50 text-emerald-900",
+  REJECTED: "bg-slate-100 text-slate-700",
+  WITHDRAWN: "bg-amber-50 text-amber-900",
+  CANCELLED: "bg-rose-50 text-rose-900",
 };
 const statusLabels: Record<ApplicationStatus, string> = {
-  APPLIED: "Application sent", SHORTLISTED: "Shortlisted", SELECTED: "Selected", REJECTED: "Not selected", WITHDRAWN: "Withdrawn",
+  APPLIED: "Application sent",
+  VIEWED: "Viewed",
+  SHORTLISTED: "Shortlisted",
+  SELECTED: "Selected",
+  REJECTED: "Not selected",
+  WITHDRAWN: "Withdrawn",
+  CANCELLED: "Cancelled",
 };
 
 export function WorkerApplications() {

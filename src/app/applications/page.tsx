@@ -14,5 +14,20 @@ export default async function ApplicationsPage() {
   if (!current) redirect("/login");
   if (current.profile.role !== "worker") redirect("/dashboard");
   if (!current.profile.onboarding_completed_at) redirect("/onboarding");
-  return <main className="min-h-screen px-5 py-6 sm:px-8"><div className="mx-auto max-w-6xl"><MarketplaceHeader /><section className="mt-9"><p className="text-sm font-semibold text-emerald-800">Worker workspace</p><h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950 sm:text-4xl">Your applications.</h1><p className="mt-3 max-w-2xl text-base leading-7 text-slate-600">Track each application and withdraw before the first scheduled shift if your plans change.</p></section><WorkerApplications /></div></main>;
+
+  return (
+    <div className="min-h-screen bg-[#f8faf8] pb-20 sm:pb-10">
+      <MarketplaceHeader role="worker" userName={current.profile.full_name} />
+      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
+        <section>
+          <p className="text-xs font-bold uppercase tracking-[0.14em] text-emerald-800">Worker workspace</p>
+          <h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-950 sm:text-4xl">Your applications</h1>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600 sm:text-base">
+            Track each application and withdraw before the first scheduled shift if your plans change.
+          </p>
+        </section>
+        <WorkerApplications />
+      </main>
+    </div>
+  );
 }

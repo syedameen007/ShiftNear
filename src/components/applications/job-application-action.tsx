@@ -10,7 +10,13 @@ type ApplicationPreview = { id: string; status: ApplicationStatus; can_withdraw?
 type LoadState = "loading" | "ready" | "signed-out" | "wrong-role" | "profile-incomplete" | "auth-unavailable" | "unavailable";
 
 const statusLabels: Record<ApplicationStatus, string> = {
-  APPLIED: "Application sent", SHORTLISTED: "Shortlisted", SELECTED: "Selected", REJECTED: "Not selected", WITHDRAWN: "Withdrawn",
+  APPLIED: "Application sent",
+  VIEWED: "Viewed by employer",
+  SHORTLISTED: "Shortlisted",
+  SELECTED: "Selected",
+  REJECTED: "Not selected",
+  WITHDRAWN: "Withdrawn",
+  CANCELLED: "Cancelled",
 };
 
 export function JobApplicationAction({ jobId, active }: { jobId: string; active: boolean }) {

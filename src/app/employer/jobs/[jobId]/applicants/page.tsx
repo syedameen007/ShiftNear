@@ -19,10 +19,20 @@ export default async function EmployerApplicantsPage({ params }: { params: Promi
   if (current.profile.role !== "employer") redirect("/dashboard");
   if (!current.profile.onboarding_completed_at) redirect("/onboarding");
   try {
-    const job = await (await getMongoDatabase()).collection<MongoJob>("jobs").findOne({ _id: jobId, owner_id: current.user.id }, { projection: { _id: 1 } });
+    const job = await (await getMongoDatabase())
+      .collection<MongoJob>("jobs")
+      .findOne({ _id: jobId, owner_id: current.user.id }, { projection: { _id: 1 } });
     if (!job) notFound();
   } catch {
     notFound();
   }
-  return <main className="min-h-screen px-5 py-6 sm:px-8"><div className="mx-auto max-w-6xl"><MarketplaceHeader employer /><EmployerApplicants jobId={jobId} /></div></main>;
+
+  return (
+    <div className="min-h-screen bg-[#f8faf8] pb-20 sm:pb-10">
+      <MarketplaceHeader employer userName={current.profile.full_name} />
+      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8">
+        <EmployerApplicants jobId={jobId} />
+      </main>
+    </div>
+  );
 }

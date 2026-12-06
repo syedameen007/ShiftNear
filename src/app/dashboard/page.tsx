@@ -1,16 +1,33 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import Link from "next/link";
-import { BriefcaseBusiness, MapPin, ShieldCheck, UserRound } from "lucide-react";
-import { Brand } from "@/components/brand";
-import { SignOutButton } from "@/components/sign-out-button";
+import {
+  ArrowRight,
+  BadgeCheck,
+  BriefcaseBusiness,
+  CalendarDays,
+  CheckSquare,
+  IndianRupee,
+  MapPin,
+  MessageSquare,
+  ShieldCheck,
+  UserRound,
+} from "lucide-react";
+import { MarketplaceHeader } from "@/components/jobs/marketplace-header";
+import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { getAuthenticatedProfile } from "@/lib/auth";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { getMongoDatabase, withoutMongoId } from "@/lib/mongodb/client";
-import type { MongoBusiness, MongoWorkerProfile } from "@/lib/mongodb/models";
+import type {
+  MongoApplication,
+  MongoAssignment,
+  MongoBusiness,
+  MongoJob,
+  MongoWorkerProfile,
+} from "@/lib/mongodb/models";
 
-export const metadata: Metadata = { title: "Your account" };
+export const metadata: Metadata = { title: "Dashboard" };
 export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
@@ -21,71 +38,314 @@ export default async function DashboardPage() {
   if (!profile.onboarding_completed_at && profile.role !== "admin") redirect("/onboarding");
 
   if (profile.role === "admin") {
-    return (
-      <main className="min-h-screen bg-[#f8faf7] px-5 py-6 sm:px-8">
-        <div className="mx-auto max-w-6xl"><Header name={profile.full_name} />
-          <Card className="mt-10 p-8"><p className="text-sm font-semibold text-slate-500">Administrator account</p><h1 className="mt-2 text-3xl font-semibold tracking-tight">Admin tools are not available yet.</h1><p className="mt-3 max-w-xl text-sm leading-6 text-slate-600">This account has administrator access. The secure moderation workspace will be added in a later release.</p></Card>
-        </div>
-      </main>
-    );
+    redirect("/admin");
   }
 
   if (profile.role === "worker") {
-    let worker: Pick<MongoWorkerProfile, "skills" | "preferred_localities"> | null = null;
-    try { const db = await getMongoDatabase(); const document = await db.collection<MongoWorkerProfile>("worker_profiles").findOne({ _id: profile.id }); worker = document ? withoutMongoId(document) : null; } catch { worker = null; }
+    let worker: Pick<MongoWorkerProfile, "skills" | "preferred_localities" | "reliability"> | null = null;
+    let applicationsCount = 0;
+    let assignmentsCount = 0;
+
+    try {
+      const db = await getMongoDatabase();
+      const [doc, apps, assigns] = await Promise.all([
+        db.collection<MongoWorkerProfile>("worker_profiles").findOne({ _id: profile.id }),
+        db.collection<MongoApplication>("applications").countDocuments({ worker_id: profile.id }),
+        db.collection<MongoAssignment>("assignments").countDocuments({
+          worker_id: profile.id,
+          status: { $in: ["SELECTED", "CONFIRMED", "CHECKED_IN"] },
+        }),
+      ]);
+      worker = doc ? withoutMongoId(doc) : null;
+      applicationsCount = apps;
+      assignmentsCount = assigns;
+    } catch {
+      worker = null;
+    }
+
     return (
-      <main className="min-h-screen bg-[#f8faf7] px-5 py-6 sm:px-8">
-        <div className="mx-auto max-w-6xl"><Header name={profile.full_name} />
-          <section className="mt-10">
-            <p className="text-sm font-semibold text-emerald-800">Worker account</p>
-            <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950 sm:text-4xl">Welcome, {profile.full_name?.split(" ")[0] ?? "there"}.</h1>
-            <p className="mt-3 max-w-2xl text-base leading-7 text-slate-600">Your profile is ready. Your next step is finding work that fits your schedule and stays close to home.</p>
+      <div className="min-h-screen bg-[#f8faf8] pb-20 sm:pb-10">
+        <MarketplaceHeader role="worker" userName={profile.full_name} />
+        <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+          <section className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <Badge tone="emerald">Worker workspace</Badge>
+              <h1 className="mt-3 text-3xl font-bold tracking-tight text-slate-950 sm:text-4xl">
+                Welcome back, {profile.full_name?.split(" ")[0] ?? "there"}.
+              </h1>
+              <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600 sm:text-base">
+                Manage your availability, track applications and confirmed shifts, and review direct
+                payouts.
+              </p>
+            </div>
+            <Link
+              href="/jobs"
+              className="inline-flex h-11 items-center gap-2 rounded-xl bg-emerald-700 px-5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-800"
+            >
+              Find nearby shifts
+              <ArrowRight className="size-4" />
+            </Link>
           </section>
-          <div className="mt-8 grid gap-5 md:grid-cols-2">
-            <Card className="p-6">
-              <div className="flex items-center gap-3"><span className="grid size-10 place-items-center rounded-xl bg-emerald-50 text-emerald-800"><UserRound aria-hidden="true" className="size-5" /></span><h2 className="font-semibold text-slate-950">Your profile</h2></div>
-              <dl className="mt-5 space-y-4 text-sm">
-                <div><dt className="text-slate-500">Preferred area</dt><dd className="mt-1 font-medium text-slate-900">{worker?.preferred_localities.join(", ") || "Not set"}</dd></div>
-                <div><dt className="text-slate-500">Skills</dt><dd className="mt-1 font-medium text-slate-900">{worker?.skills.length ? worker.skills.join(", ") : "Add them when you update your profile"}</dd></div>
-              </dl>
+
+          <div className="mt-8 grid gap-4 sm:grid-cols-3">
+            <Card className="p-5">
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Reliability score
+              </p>
+              <p className="mt-2 text-3xl font-bold text-emerald-700">
+                {worker?.reliability?.score ?? 100}%
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                {worker?.reliability?.completed_assignments ?? 0} verified shifts completed
+              </p>
             </Card>
-            <Card className="flex min-h-52 flex-col justify-between bg-slate-950 p-6 text-white">
-              <div><MapPin aria-hidden="true" className="size-5 text-emerald-300" /><h2 className="mt-4 text-xl font-semibold">Work, close by.</h2><p className="mt-2 max-w-sm text-sm leading-6 text-slate-300">ShiftNear is starting in Whitefield, Marathahalli and Brookefield.</p></div>
-              <div className="mt-6 flex flex-wrap items-center gap-4"><div className="inline-flex items-center gap-2 text-xs font-semibold text-emerald-200"><ShieldCheck aria-hidden="true" className="size-4" /> Free to find and apply</div><Link className="text-sm font-semibold text-white underline underline-offset-4" href="/jobs">Browse local work</Link><Link className="text-sm font-semibold text-white underline underline-offset-4" href="/saved-jobs">Saved jobs</Link><Link className="text-sm font-semibold text-white underline underline-offset-4" href="/applications">Applications</Link></div>
+            <Card className="p-5">
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Applications sent
+              </p>
+              <p className="mt-2 text-3xl font-bold text-slate-950">{applicationsCount}</p>
+              <Link href="/applications" className="mt-1 inline-block text-xs font-semibold text-emerald-700 hover:underline">
+                View applications →
+              </Link>
+            </Card>
+            <Card className="p-5">
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                Active shifts
+              </p>
+              <p className="mt-2 text-3xl font-bold text-slate-950">{assignmentsCount}</p>
+              <Link href="/assignments" className="mt-1 inline-block text-xs font-semibold text-emerald-700 hover:underline">
+                Manage shifts →
+              </Link>
             </Card>
           </div>
-        </div>
-      </main>
+
+          <div className="mt-6 grid gap-5 md:grid-cols-2">
+            <Card className="p-6">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <span className="grid size-10 place-items-center rounded-xl bg-emerald-50 text-emerald-700">
+                    <UserRound aria-hidden="true" className="size-5" />
+                  </span>
+                  <h2 className="font-semibold text-slate-950">Your worker profile</h2>
+                </div>
+                <Link href="/profile" className="text-xs font-semibold text-emerald-700 hover:underline">
+                  Edit profile
+                </Link>
+              </div>
+              <dl className="mt-5 space-y-4 text-sm">
+                <div>
+                  <dt className="text-slate-500">Preferred areas</dt>
+                  <dd className="mt-1 font-medium text-slate-900">
+                    {worker?.preferred_localities.join(", ") || "Not set"}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-slate-500">Skills</dt>
+                  <dd className="mt-1 font-medium text-slate-900">
+                    {worker?.skills.length ? worker.skills.join(", ") : "Add skills to improve job matching"}
+                  </dd>
+                </div>
+              </dl>
+            </Card>
+
+            <Card className="p-6">
+              <h2 className="font-semibold text-slate-950">Quick tools</h2>
+              <div className="mt-4 grid grid-cols-2 gap-3">
+                {[
+                  { href: "/availability", label: "Availability", icon: CalendarDays },
+                  { href: "/assignments", label: "My shifts", icon: CheckSquare },
+                  { href: "/messages", label: "Messages", icon: MessageSquare },
+                  { href: "/payments", label: "Payments", icon: IndianRupee },
+                ].map(({ href, label, icon: Icon }) => (
+                  <Link
+                    key={href}
+                    href={href}
+                    className="flex items-center gap-3 rounded-xl border border-slate-200 p-3.5 text-sm font-semibold text-slate-800 transition hover:border-emerald-300 hover:bg-emerald-50/40"
+                  >
+                    <Icon className="size-4 text-emerald-700" />
+                    {label}
+                  </Link>
+                ))}
+              </div>
+              <p className="mt-4 flex items-center gap-2 text-xs text-slate-500">
+                <ShieldCheck className="size-4 text-emerald-700" />
+                Registration and job applications on ShiftNear are always free.
+              </p>
+            </Card>
+          </div>
+        </main>
+      </div>
     );
   }
 
-  let business: Pick<MongoBusiness, "name" | "category" | "address" | "locality" | "city"> | null = null;
-  try { const db = await getMongoDatabase(); const document = await db.collection<MongoBusiness>("businesses").findOne({ owner_id: profile.id }); business = document ? withoutMongoId(document) : null; } catch { business = null; }
-  return (
-    <main className="min-h-screen bg-[#f8faf7] px-5 py-6 sm:px-8">
-      <div className="mx-auto max-w-6xl"><Header name={profile.full_name} />
-        <section className="mt-10">
-          <p className="text-sm font-semibold text-emerald-800">Employer account</p>
-          <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950 sm:text-4xl">Welcome, {profile.full_name?.split(" ")[0] ?? "there"}.</h1>
-          <p className="mt-3 max-w-2xl text-base leading-7 text-slate-600">Your business workspace is set up and ready for your local team.</p>
-        </section>
-        <div className="mt-8 flex flex-wrap items-center gap-3"><Link className="rounded-xl bg-emerald-700 px-5 py-3 text-sm font-semibold text-white hover:bg-emerald-800" href="/employer/jobs">Manage vacancies</Link><Link className="rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-800 hover:bg-slate-50" href="/employer/jobs/new">Create a vacancy</Link></div>
-        <Card className="mt-8 max-w-2xl p-6">
-          <div className="flex items-center gap-3"><span className="grid size-10 place-items-center rounded-xl bg-emerald-50 text-emerald-800"><BriefcaseBusiness aria-hidden="true" className="size-5" /></span><h2 className="font-semibold text-slate-950">Business profile</h2></div>
-          {business ? (
-            <dl className="mt-5 grid gap-4 text-sm sm:grid-cols-2">
-              <div><dt className="text-slate-500">Business</dt><dd className="mt-1 font-medium text-slate-900">{business.name}</dd></div>
-              <div><dt className="text-slate-500">Type</dt><dd className="mt-1 font-medium text-slate-900">{business.category}</dd></div>
-              <div><dt className="text-slate-500">Area</dt><dd className="mt-1 font-medium text-slate-900">{business.locality}, {business.city}</dd></div>
-              <div><dt className="text-slate-500">Address</dt><dd className="mt-1 font-medium text-slate-900">{business.address}</dd></div>
-            </dl>
-          ) : <p className="mt-4 text-sm text-slate-600">Your business details could not be loaded.</p>}
-        </Card>
-      </div>
-    </main>
-  );
-}
+  let business: Pick<MongoBusiness, "name" | "category" | "address" | "locality" | "city" | "verification_status"> | null = null;
+  let activeVacancies = 0;
+  let activeAssignments = 0;
 
-function Header({ name }: { name: string | null }) {
-  return <header className="flex items-center justify-between gap-4 border-b border-slate-200 pb-5"><Brand /><div className="flex items-center gap-3"><span className="hidden text-sm text-slate-500 sm:inline">{name}</span><SignOutButton /></div></header>;
+  try {
+    const db = await getMongoDatabase();
+    const [bizDoc, jobsCount, assignsCount] = await Promise.all([
+      db.collection<MongoBusiness>("businesses").findOne({ owner_id: profile.id }),
+      db.collection<MongoJob>("jobs").countDocuments({ owner_id: profile.id, status: "ACTIVE" }),
+      db.collection<MongoAssignment>("assignments").countDocuments({
+        employer_id: profile.id,
+        status: { $in: ["SELECTED", "CONFIRMED", "CHECKED_IN"] },
+      }),
+    ]);
+    business = bizDoc ? withoutMongoId(bizDoc) : null;
+    activeVacancies = jobsCount;
+    activeAssignments = assignsCount;
+  } catch {
+    business = null;
+  }
+
+  const verificationStatus = business?.verification_status ?? "UNVERIFIED";
+
+  return (
+    <div className="min-h-screen bg-[#f8faf8] pb-20 sm:pb-10">
+      <MarketplaceHeader role="employer" userName={profile.full_name} />
+      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+        <section className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <Badge tone="emerald">Employer workspace</Badge>
+            <h1 className="mt-3 text-3xl font-bold tracking-tight text-slate-950 sm:text-4xl">
+              Welcome, {profile.full_name?.split(" ")[0] ?? "there"}.
+            </h1>
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600 sm:text-base">
+              Publish vacancies, manage applicants, track attendance, and record direct worker payouts.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <Link
+              href="/employer/jobs/new"
+              className="inline-flex h-11 items-center gap-2 rounded-xl bg-emerald-700 px-5 text-sm font-semibold text-white shadow-sm hover:bg-emerald-800"
+            >
+              Post a vacancy
+              <ArrowRight className="size-4" />
+            </Link>
+            <Link
+              href="/employer/jobs"
+              className="inline-flex h-11 items-center rounded-xl border border-slate-200 bg-white px-5 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+            >
+              Manage vacancies
+            </Link>
+          </div>
+        </section>
+
+        {verificationStatus !== "VERIFIED" ? (
+          <Card className="mt-6 flex flex-wrap items-center justify-between gap-4 border-amber-200 bg-amber-50/70 p-5">
+            <div>
+              <p className="text-sm font-semibold text-amber-950">
+                Business verification status: {verificationStatus}
+              </p>
+              <p className="mt-1 text-xs text-amber-900">
+                Submit your GSTIN, Udyam, or Shop &amp; Establishment registration to earn the Verified
+                Business badge.
+              </p>
+            </div>
+            <Link
+              href="/employer/verification"
+              className="inline-flex h-10 items-center rounded-xl bg-slate-950 px-4 text-xs font-semibold text-white hover:bg-slate-800"
+            >
+              Verify business →
+            </Link>
+          </Card>
+        ) : null}
+
+        <div className="mt-6 grid gap-4 sm:grid-cols-3">
+          <Card className="p-5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Active vacancies</p>
+            <p className="mt-2 text-3xl font-bold text-slate-950">{activeVacancies}</p>
+            <Link href="/employer/jobs" className="mt-1 inline-block text-xs font-semibold text-emerald-700 hover:underline">
+              Open vacancy manager →
+            </Link>
+          </Card>
+          <Card className="p-5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Ongoing shifts</p>
+            <p className="mt-2 text-3xl font-bold text-slate-950">{activeAssignments}</p>
+            <Link href="/employer/assignments" className="mt-1 inline-block text-xs font-semibold text-emerald-700 hover:underline">
+              Manage attendance →
+            </Link>
+          </Card>
+          <Card className="p-5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Verification</p>
+            <p className="mt-2 flex items-center gap-2 text-xl font-bold text-slate-950">
+              {verificationStatus === "VERIFIED" ? (
+                <>
+                  <BadgeCheck className="size-5 text-emerald-700" /> Verified
+                </>
+              ) : (
+                verificationStatus
+              )}
+            </p>
+            <Link href="/employer/verification" className="mt-1 inline-block text-xs font-semibold text-emerald-700 hover:underline">
+              Verification status →
+            </Link>
+          </Card>
+        </div>
+
+        <div className="mt-6 grid gap-5 lg:grid-cols-[1.2fr_0.8fr]">
+          <Card className="p-6">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="grid size-10 place-items-center rounded-xl bg-emerald-50 text-emerald-700">
+                  <BriefcaseBusiness aria-hidden="true" className="size-5" />
+                </span>
+                <h2 className="font-semibold text-slate-950">Business profile</h2>
+              </div>
+              <Link href="/employer/verification" className="text-xs font-semibold text-emerald-700 hover:underline">
+                Edit &amp; verify
+              </Link>
+            </div>
+            {business ? (
+              <dl className="mt-5 grid gap-4 text-sm sm:grid-cols-2">
+                <div>
+                  <dt className="text-slate-500">Business name</dt>
+                  <dd className="mt-1 font-semibold text-slate-900">{business.name}</dd>
+                </div>
+                <div>
+                  <dt className="text-slate-500">Category</dt>
+                  <dd className="mt-1 font-medium text-slate-900">{business.category}</dd>
+                </div>
+                <div>
+                  <dt className="text-slate-500">Locality</dt>
+                  <dd className="mt-1 flex items-center gap-1 font-medium text-slate-900">
+                    <MapPin className="size-3.5 text-slate-400" />
+                    {business.locality}, {business.city}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-slate-500">Address</dt>
+                  <dd className="mt-1 font-medium text-slate-900">{business.address}</dd>
+                </div>
+              </dl>
+            ) : (
+              <p className="mt-4 text-sm text-slate-600">Your business details could not be loaded.</p>
+            )}
+          </Card>
+
+          <Card className="p-6">
+            <h2 className="font-semibold text-slate-950">Operations &amp; reports</h2>
+            <div className="mt-4 grid grid-cols-2 gap-3">
+              {[
+                { href: "/employer/assignments", label: "Attendance", icon: CheckSquare },
+                { href: "/employer/payments", label: "Payments", icon: IndianRupee },
+                { href: "/messages", label: "Messages", icon: MessageSquare },
+                { href: "/employer/analytics", label: "Analytics", icon: BriefcaseBusiness },
+              ].map(({ href, label, icon: Icon }) => (
+                <Link
+                  key={href}
+                  href={href}
+                  className="flex items-center gap-2.5 rounded-xl border border-slate-200 p-3.5 text-sm font-semibold text-slate-800 transition hover:border-emerald-300 hover:bg-emerald-50/40"
+                >
+                  <Icon className="size-4 text-emerald-700" />
+                  {label}
+                </Link>
+              ))}
+            </div>
+          </Card>
+        </div>
+      </main>
+    </div>
+  );
 }

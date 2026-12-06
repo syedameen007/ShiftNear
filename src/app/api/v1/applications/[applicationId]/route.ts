@@ -3,6 +3,7 @@ import { canWithdrawApplication, firstScheduledStart } from "@/lib/applications/
 import { workerApplicationActionSchema } from "@/lib/applications/validation";
 import { getJobApiContext, readJson } from "@/lib/jobs/api";
 import { getMongoClient } from "@/lib/mongodb/client";
+import { createNotification } from "@/lib/notifications/service";
 import type { MongoApplication, MongoAssignment, MongoJob } from "@/lib/mongodb/models";
 
 type Context = { params: Promise<{ applicationId: string }> };
@@ -69,10 +70,19 @@ export async function PATCH(request: NextRequest, { params }: Context) {
         status: application.status,
       }, { $set: { status: "WITHDRAWN", withdrawn_at: now, updated_at: now } }, { session });
       if (changedApplication.modifiedCount !== 1) throw new WithdrawalError("This application changed. Refresh and try again.", 409);
-      return { status: "WITHDRAWN" as const, job_reopened: reopened };
+      return { status: "WITHDRAWN" as const, job_reopened: reopened, employer_id: job.owner_id, job_title: job.title };
     });
     if (!result) throw new Error("Withdrawal transaction completed without an action result.");
-    return context.client.finish(NextResponse.json({ ok: true, ...result }));
+    await createNotification(context.db, {
+      userId: result.employer_id,
+      type: "APPLICATION_WITHDRAWN",
+      title: `Application withdrawn: ${result.job_title}`,
+      body: result.job_reopened
+        ? "A selected worker withdrew before the shift started, and your vacancy was reopened."
+        : "An applicant withdrew their application.",
+      actionUrl: `/employer/jobs`,
+    }).catch(() => undefined);
+    return context.client.finish(NextResponse.json({ ok: true, status: result.status, job_reopened: result.job_reopened }));
   } catch (error) {
     if (error instanceof WithdrawalError) return context.client.finish(NextResponse.json({ error: error.message }, { status: error.status }));
     return context.client.finish(NextResponse.json({ error: "MongoDB Atlas could not withdraw this application. Please try again." }, { status: 503 }));

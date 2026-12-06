@@ -4,6 +4,7 @@ import { applyToJobSchema } from "@/lib/applications/validation";
 import { canWithdrawApplication, makeWorkerApplicationSnapshot } from "@/lib/applications/rules";
 import { getJobApiContext, readJson } from "@/lib/jobs/api";
 import { getMongoClient } from "@/lib/mongodb/client";
+import { createNotification } from "@/lib/notifications/service";
 import type { MongoApplication, MongoJob, MongoWorkerProfile } from "@/lib/mongodb/models";
 
 const pageSize = 20;
@@ -97,6 +98,8 @@ export async function POST(request: NextRequest) {
 
   const session = (await getMongoClient()).startSession();
   let created: MongoApplication | null = null;
+  let appliedJobTitle = "";
+  let appliedEmployerId = "";
   try {
     await session.withTransaction(async () => {
       const now = new Date();
@@ -108,6 +111,8 @@ export async function POST(request: NextRequest) {
         $expr: { $lt: [{ $ifNull: ["$workers_selected_count", 0] }, "$workers_needed"] },
       }, { session });
       if (!job) throw new ApplicationError("This vacancy is no longer accepting applications.", 409);
+      appliedJobTitle = job.title;
+      appliedEmployerId = job.owner_id;
 
       const worker = await context.db.collection<MongoWorkerProfile>("worker_profiles").findOne({ _id: context.user.id }, { session });
       if (!worker) throw new ApplicationError("Complete your worker profile before applying.", 409);
@@ -121,7 +126,11 @@ export async function POST(request: NextRequest) {
         employer_id: job.owner_id,
         business_name_snapshot: job.business_name_snapshot,
         status: "APPLIED",
-        worker_snapshot: makeWorkerApplicationSnapshot(context.profile as typeof context.profile & { full_name: string }, worker),
+        worker_snapshot: {
+          ...makeWorkerApplicationSnapshot(context.profile as typeof context.profile & { full_name: string }, worker),
+          reliability_score: worker.reliability?.score ?? 100,
+          completed_assignments: worker.reliability?.completed_assignments ?? 0,
+        },
         applied_at: now,
         updated_at: now,
         shortlisted_at: null,
@@ -141,6 +150,22 @@ export async function POST(request: NextRequest) {
       if (counterUpdate.modifiedCount !== 1) throw new ApplicationError("This vacancy just closed to new applications.", 409);
     });
     if (!created) throw new Error("Application transaction completed without creating a record.");
+    await Promise.all([
+      createNotification(context.db, {
+        userId: appliedEmployerId,
+        type: "APPLICATION_SUBMITTED",
+        title: `New applicant for ${appliedJobTitle}`,
+        body: `${context.profile.full_name} applied to your vacancy.`,
+        actionUrl: `/employer/jobs/${parsed.data.jobId}/applicants`,
+      }),
+      createNotification(context.db, {
+        userId: context.user.id,
+        type: "APPLICATION_SUBMITTED",
+        title: `Application sent: ${appliedJobTitle}`,
+        body: "Your profile snapshot has been shared securely with the employer.",
+        actionUrl: "/applications",
+      }),
+    ]).catch(() => undefined);
     return context.client.finish(NextResponse.json({ application: applicationView(created) }, { status: 201 }));
   } catch (error) {
     if (error instanceof ApplicationError) return context.client.finish(NextResponse.json({ error: error.message }, { status: error.status }));

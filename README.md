@@ -2,83 +2,78 @@
 
 **Find work nearby. Work on your schedule.**
 
-ShiftNear is a hyperlocal employment marketplace starting in Whitefield, Marathahalli and Brookefield in Bengaluru.
+ShiftNear is a hyperlocal employment marketplace launching in Bengaluru (Whitefield, Marathahalli, and Brookefield), connecting local businesses with workers for one-day, temporary, weekend, part-time, urgent, and full-time roles.
 
 ## Stack
 
-- Next.js App Router, React, TypeScript and Tailwind CSS
-- MongoDB Atlas for application data, using the official MongoDB Node.js driver
-- Supabase Auth for phone OTP and cookie-based identity sessions only
-- Vitest, ESLint and TypeScript checks
+- **Frontend:** Next.js 16 App Router, React 19, TypeScript (strict), Tailwind CSS v4, Lucide icons, Plus Jakarta Sans
+- **Database:** MongoDB Atlas (official `mongodb` Node.js driver, `2dsphere` geospatial index, transactional selection & counters)
+- **Authentication:** Supabase Auth (Phone OTP + cookie-based SSR sessions)
+- **Testing:** Vitest, ESLint, TypeScript (`tsc --noEmit`), Playwright E2E
 
-MongoDB access stays on the server. The browser never receives the Atlas URI or database credentials. Supabase Postgres is not used as the application database.
+MongoDB credentials remain strictly server-side (`MONGODB_URI` is never exposed to browser code).
+
+## Core Features
+
+- **Marketplace & Search:** 12 seeded categories, locality/radius/`2dsphere` nearest search, pay/schedule/benefits/verified filters, saved vacancies, and Google Maps links.
+- **Vacancy Lifecycle & Reminders:** Draft, Active, Paused, Filled, Expired, Cancelled, Under Review; Day 3 & Day 6 confirmation reminders with idempotent Day 7+ auto-pause (`/api/v1/cron/vacancy-reminders` & `/api/v1/cron/expire-vacancies`).
+- **Applications & Atomic Selection:** One-tap apply with privacy-safe worker snapshots (no phone or DOB exposed), transactional worker selection + capacity counters, and pre-shift withdrawal reopening.
+- **Availability & Explainable Matching:** Worker recurring/date availability calendar with confirmed-shift conflict detection and automated explainable job match alerts.
+- **Private In-App Messaging & Notifications:** Job-scoped threads, read receipts, unread badges, block/report controls, and per-category notification preferences.
+- **Trust, Attendance, Payments & Reviews:** Business verification submission + admin approval workflow, shift confirmation/check-in/completion/no-show audit trail, direct Cash/UPI/Bank payment records + worker receipt confirmation + HMAC webhook stub, verified post-completion reviews, and reliability scores.
+- **Admin Governance Console:** `/admin` protected server-side for `role === "admin"`, covering business verifications, job moderation, user suspension, reports/disputes, categories, reminder/audit logs, and platform settings.
+- **PWA & Security:** `manifest.json`, security headers, rate limiting, plain-text sanitization, and DPDP-conscious account deletion.
 
 ## Setup
 
-Requirements: Node.js 22+, npm, a MongoDB Atlas database user and a Supabase project with Phone authentication enabled.
+Requirements: Node.js 22+ (recommended; also compatible with Node 20 for local dev), npm, a MongoDB Atlas database user, and a Supabase project with Phone authentication enabled.
 
-1. If you are setting up a fresh checkout, copy `.env.example` to `.env.local`.
-2. Set `MONGODB_URI` to the Atlas connection string from **Connect → Drivers** and set `MONGODB_DB_NAME=shiftnear`.
-3. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` for phone OTP. Configure an SMS provider in Supabase.
-4. Add the development machine or deployed server’s outbound IP address to the Atlas project’s network access list.
-5. Start the app:
+1. Copy `.env.example` to `.env.local`:
+
+   ```powershell
+   Copy-Item .env.example .env.local
+   ```
+
+2. Configure environment variables in `.env.local`:
+   - `MONGODB_URI`: MongoDB Atlas connection string (`Connect → Drivers`)
+   - `MONGODB_DB_NAME`: `shiftnear`
+   - `NEXT_PUBLIC_SUPABASE_URL` & `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`: Supabase Auth Phone OTP credentials
+   - `CRON_SECRET`: Shared secret for scheduled reminder/expiry cron calls
+   - Optional integrations: `GOOGLE_MAPS_API_KEY`, `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`, `FCM_*`, `PAYMENT_WEBHOOK_SECRET`
+3. Install dependencies and start the app:
 
    ```powershell
    npm install
    npm run dev
    ```
 
-The current workspace has the supplied Atlas URI stored in the git-ignored `.env.local`. Supabase Auth keys are still needed before phone sign-in can be used.
-
-Check the database connection with:
+Check MongoDB Atlas connectivity:
 
 ```powershell
-npx --yes --package=node@22 -c "npm run db:check"
+npm run db:check
 ```
-
-On first application connection, ShiftNear creates its indexes and idempotently seeds the 12 launch job categories. It creates collections as records are written. No PostgreSQL migration or database push is required for the current app.
-
-## Marketplace workflows
-
-- Employers create and edit draft vacancies with role details, location, visible compensation or a negotiable label, benefits, requirements, dates, and specific, recurring or flexible schedules. Shift times use Asia/Kolkata and support overnight work.
-- The employer dashboard supports publishing, pausing, reactivating, marking filled, cancelling and editing vacancies. It marks listings expired when their application deadline or closing time passes.
-- Workers can search launch-area vacancies and filter by text, skills/languages, category, locality, work type, pay, start date, verification, urgent status, food and accommodation. MongoDB’s `2dsphere` index supports location radius and nearest search.
-- Workers can view vacancy details and save or remove active vacancies. Saved vacancies are private to the worker and disappear from the active list when closed.
-- Workers apply in one tap, track application decisions and withdraw before the first scheduled shift. Employers can review privacy-safe worker snapshots, shortlist, select or decline applicants, and see application and position counters.
-- One application per worker and vacancy is enforced by a unique MongoDB index. Selection creates an assignment and updates the worker count in one transaction; reaching capacity closes the vacancy. A selected worker can withdraw before the first scheduled shift, and an automatically filled vacancy reopens only while its application and expiry dates remain valid.
-- Phone numbers and dates of birth are excluded from applicant snapshots. Worker and employer application views are scoped to their own records. Chat, attendance and payment tracking remain future milestones.
 
 ## Verification
 
 ```powershell
-npx --yes --package=node@22 -c "npm run lint"
-npx --yes --package=node@22 -c "npm run typecheck"
-npx --yes --package=node@22 -c "npm test"
-npx --yes --package=node@22 -c "npm run build"
+npm run lint
+npm run typecheck
+npm test
+npm run build
+npm run test:e2e
 ```
 
-`supabase/migrations` and `supabase/tests` are retained as historical PostgreSQL artifacts from the earlier implementation. They are not used by the MongoDB-backed application and should not be applied to provision ShiftNear data.
-
-## Environment variables
-
-| Variable | Purpose |
-| --- | --- |
-| `MONGODB_URI` | Server-only Atlas connection string |
-| `MONGODB_DB_NAME` | Atlas database name; defaults to `shiftnear` |
-| `NEXT_PUBLIC_SUPABASE_URL` | Supabase Auth endpoint for OTP |
-| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Supabase publishable key for Auth |
-
-`.env.local` is git-ignored. Never put `MONGODB_URI` or an Atlas password in a `NEXT_PUBLIC_` variable.
-
-## Project structure
+## Project Structure
 
 ```text
+public/              PWA manifest and icons
 src/
-  app/                 Pages and versioned route handlers
-  components/          Marketplace and UI components
-  lib/mongodb/         Atlas client, indexes, seed data and document models
-  lib/applications/    Application validation and assignment rules
-  lib/supabase/        Auth-only SSR clients and session refresh
-  types/               Product and document types
-supabase/              Historical PostgreSQL files; not part of current setup
+  app/               App Router pages (worker, employer, admin, shared) and API v1 routes
+  components/        UI design system, layout shell, and feature components
+  lib/               Domain rules (assignments, availability, matching, payments, reviews, reminders, security)
+  lib/mongodb/       Atlas client, indexes, seed data, and document models
+  lib/supabase/      Auth-only SSR/route clients and session proxy
+  types/             Shared TypeScript domain types
+tests/e2e/           Playwright end-to-end tests
+supabase/            Historical PostgreSQL artifacts (not used by the MongoDB-backed app)
 ```
