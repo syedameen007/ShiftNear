@@ -1,17 +1,9 @@
-import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { computeReliabilityScore, nextAssignmentStatus } from "@/lib/assignments/rules";
 import { getJobApiContext, readJson } from "@/lib/jobs/api";
-import { serializeMongo } from "@/lib/mongodb/client";
-import type {
-  MongoAssignment,
-  MongoAssignmentEvent,
-  MongoAttendanceRecord,
-  MongoPayment,
-  MongoWorkerProfile,
-} from "@/lib/mongodb/models";
 import { createNotification } from "@/lib/notifications/service";
+import type { Assignment, WorkerProfile } from "@/types/database";
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -30,7 +22,14 @@ export async function POST(request: NextRequest, { params }: Context) {
   }
 
   try {
-    const assignment = await context.db.collection<MongoAssignment>("assignments").findOne({ _id: id, employer_id: context.user.id });
+    const { data: assignRow, error: fetchErr } = await context.db
+      .from("assignments")
+      .select("*")
+      .eq("id", id)
+      .eq("employer_id", context.user.id)
+      .maybeSingle();
+    if (fetchErr) throw fetchErr;
+    const assignment = assignRow as Assignment | null;
     if (!assignment) return context.client.finish(NextResponse.json({ error: "Assignment not found." }, { status: 404 }));
 
     const nextStatus = nextAssignmentStatus(assignment.status, "complete", "employer");
@@ -40,48 +39,43 @@ export async function POST(request: NextRequest, { params }: Context) {
       );
     }
 
-    const now = new Date();
-    const updated = await context.db
-      .collection<MongoAssignment>("assignments")
-      .findOneAndUpdate(
-        { _id: id, employer_id: context.user.id, status: assignment.status },
-        { $set: { status: "COMPLETED", completed_at: now, checked_in_at: assignment.checked_in_at ?? now, updated_at: now } },
-        { returnDocument: "after" },
-      );
-    if (!updated) return context.client.finish(NextResponse.json({ error: "Assignment changed. Refresh and try again." }, { status: 409 }));
+    const nowIso = new Date().toISOString();
+    const { data: updated, error: updErr } = await context.db
+      .from("assignments")
+      .update({
+        status: "COMPLETED",
+        completed_at: nowIso,
+        checked_in_at: assignment.checked_in_at ?? nowIso,
+      })
+      .eq("id", id)
+      .eq("employer_id", context.user.id)
+      .eq("status", assignment.status)
+      .select("*")
+      .maybeSingle();
 
-    const recordId = randomUUID();
-    const eventId = randomUUID();
-    const paymentId = randomUUID();
+    if (updErr) throw updErr;
+    if (!updated) {
+      return context.client.finish(NextResponse.json({ error: "Assignment changed. Refresh and try again." }, { status: 409 }));
+    }
+
     const amountDue = parsed.data.amountDue ?? assignment.agreed_pay_amount ?? 0;
 
     await Promise.all([
-      context.db.collection<MongoAttendanceRecord>("attendance_records").updateOne(
-        { assignment_id: id },
+      context.db.from("attendance_records").upsert(
         {
-          $setOnInsert: {
-            _id: recordId,
-            id: recordId,
-            assignment_id: id,
-            job_id: assignment.job_id,
-            worker_id: assignment.worker_id,
-            employer_id: assignment.employer_id,
-            check_in_at: assignment.checked_in_at ?? now,
-            created_at: now,
-          },
-          $set: {
-            status: "COMPLETED",
-            check_out_at: now,
-            recorded_by: context.user.id,
-            notes: parsed.data.notes ?? null,
-            updated_at: now,
-          },
+          assignment_id: id,
+          job_id: assignment.job_id,
+          worker_id: assignment.worker_id,
+          employer_id: assignment.employer_id,
+          status: "COMPLETED",
+          check_in_at: assignment.checked_in_at ?? nowIso,
+          check_out_at: nowIso,
+          recorded_by: context.user.id,
+          notes: parsed.data.notes ?? null,
         },
-        { upsert: true },
+        { onConflict: "assignment_id" },
       ),
-      context.db.collection<MongoAssignmentEvent>("assignment_events").insertOne({
-        _id: eventId,
-        id: eventId,
+      context.db.from("assignment_events").insert({
         assignment_id: id,
         job_id: assignment.job_id,
         actor_id: context.user.id,
@@ -90,54 +84,45 @@ export async function POST(request: NextRequest, { params }: Context) {
         from_status: assignment.status,
         to_status: "COMPLETED",
         note: parsed.data.notes ?? null,
-        created_at: now,
       }),
-      context.db.collection<MongoPayment>("payments").updateOne(
-        { assignment_id: id },
+      context.db.from("payments").upsert(
         {
-          $setOnInsert: {
-            _id: paymentId,
-            id: paymentId,
-            assignment_id: id,
-            job_id: assignment.job_id,
-            worker_id: assignment.worker_id,
-            employer_id: assignment.employer_id,
-            amount_due: amountDue,
-            amount_paid: 0,
-            payment_method: "UPI",
-            status: "PENDING",
-            reference_note: null,
-            paid_at: null,
-            worker_confirmed_at: null,
-            dispute_reason: null,
-            created_at: now,
-            updated_at: now,
-          },
+          assignment_id: id,
+          job_id: assignment.job_id,
+          worker_id: assignment.worker_id,
+          employer_id: assignment.employer_id,
+          amount_due: amountDue,
+          amount_paid: 0,
+          payment_method: "UPI",
+          status: "PENDING",
         },
-        { upsert: true },
+        { onConflict: "assignment_id", ignoreDuplicates: true },
       ),
     ]);
 
-    const workerAssignments = await context.db
-      .collection<MongoAssignment>("assignments")
-      .find({ worker_id: assignment.worker_id })
-      .toArray();
+    const [{ data: workerAssignments }, { data: workerRow }] = await Promise.all([
+      context.db.from("assignments").select("status").eq("worker_id", assignment.worker_id),
+      context.db.from("worker_profiles").select("reliability").eq("id", assignment.worker_id).maybeSingle(),
+    ]);
+    const rows = (workerAssignments ?? []) as Pick<Assignment, "status">[];
+    const currentRel = (workerRow as Pick<WorkerProfile, "reliability"> | null)?.reliability;
     const reliability = computeReliabilityScore({
-      completedAssignments: workerAssignments.filter((a) => a.status === "COMPLETED").length,
-      noShows: workerAssignments.filter((a) => a.status === "NO_SHOW").length,
-      cancellations: workerAssignments.filter((a) => a.status === "CANCELLED").length,
-      disputes: workerAssignments.filter((a) => a.status === "DISPUTED").length,
-      averageRating: null,
+      completedAssignments: rows.filter((a) => a.status === "COMPLETED").length,
+      noShows: rows.filter((a) => a.status === "NO_SHOW").length,
+      cancellations: rows.filter((a) => a.status === "CANCELLED").length,
+      disputes: rows.filter((a) => a.status === "DISPUTED").length,
+      averageRating: currentRel?.average_rating ?? null,
     });
-    await context.db.collection<MongoWorkerProfile>("worker_profiles").updateOne(
-      { _id: assignment.worker_id },
-      {
-        $set: {
-          "reliability.completed_assignments": reliability.completed_assignments,
-          "reliability.score": reliability.score,
+    await context.db
+      .from("worker_profiles")
+      .update({
+        reliability: {
+          ...(currentRel ?? {}),
+          ...reliability,
+          review_count: currentRel?.review_count ?? 0,
         },
-      },
-    );
+      })
+      .eq("id", assignment.worker_id);
 
     await createNotification(context.db, {
       userId: assignment.worker_id,
@@ -147,7 +132,7 @@ export async function POST(request: NextRequest, { params }: Context) {
       actionUrl: "/payments",
     }).catch(() => undefined);
 
-    return context.client.finish(NextResponse.json({ assignment: serializeMongo(updated) }));
+    return context.client.finish(NextResponse.json({ assignment: updated }));
   } catch {
     return context.client.finish(NextResponse.json({ error: "Could not complete assignment." }, { status: 503 }));
   }

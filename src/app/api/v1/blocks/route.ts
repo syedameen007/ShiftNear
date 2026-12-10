@@ -1,9 +1,6 @@
-import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getJobApiContext, readJson } from "@/lib/jobs/api";
-import { serializeMongo } from "@/lib/mongodb/client";
-import type { MongoBlockedUser } from "@/lib/mongodb/models";
 
 const blockSchema = z.object({
   blockedId: z.string().min(1).max(120),
@@ -13,9 +10,14 @@ const blockSchema = z.object({
 export async function GET(request: NextRequest) {
   const context = await getJobApiContext(request);
   if ("response" in context) return context.response;
+
   try {
-    const blocks = await context.db.collection<MongoBlockedUser>("blocked_users").find({ blocker_id: context.user.id }).toArray();
-    return context.client.finish(NextResponse.json({ blocks: serializeMongo(blocks) }));
+    const { data, error } = await context.db
+      .from("blocked_users")
+      .select("*")
+      .eq("blocker_id", context.user.id);
+    if (error) throw error;
+    return context.client.finish(NextResponse.json({ blocks: data ?? [] }));
   } catch {
     return context.client.finish(NextResponse.json({ error: "Could not load blocked users." }, { status: 503 }));
   }
@@ -28,23 +30,22 @@ export async function POST(request: NextRequest) {
   if (!parsed.success || parsed.data.blockedId === context.user.id) {
     return context.client.finish(NextResponse.json({ error: "Choose a valid user to block." }, { status: 400 }));
   }
+
   try {
-    const id = randomUUID();
-    const doc = await context.db.collection<MongoBlockedUser>("blocked_users").findOneAndUpdate(
-      { blocker_id: context.user.id, blocked_id: parsed.data.blockedId },
-      {
-        $setOnInsert: {
-          _id: id,
-          id,
+    const { data, error } = await context.db
+      .from("blocked_users")
+      .upsert(
+        {
           blocker_id: context.user.id,
           blocked_id: parsed.data.blockedId,
           reason: parsed.data.reason ?? null,
-          created_at: new Date(),
         },
-      },
-      { upsert: true, returnDocument: "after" },
-    );
-    return context.client.finish(NextResponse.json({ block: serializeMongo(doc) }, { status: 201 }));
+        { onConflict: "blocker_id,blocked_id" },
+      )
+      .select("*")
+      .single();
+    if (error) throw error;
+    return context.client.finish(NextResponse.json({ block: data }, { status: 201 }));
   } catch {
     return context.client.finish(NextResponse.json({ error: "Could not block user." }, { status: 503 }));
   }
@@ -55,8 +56,14 @@ export async function DELETE(request: NextRequest) {
   if ("response" in context) return context.response;
   const blockedId = request.nextUrl.searchParams.get("blockedId");
   if (!blockedId) return context.client.finish(NextResponse.json({ error: "blockedId is required." }, { status: 400 }));
+
   try {
-    await context.db.collection<MongoBlockedUser>("blocked_users").deleteOne({ blocker_id: context.user.id, blocked_id: blockedId });
+    const { error } = await context.db
+      .from("blocked_users")
+      .delete()
+      .eq("blocker_id", context.user.id)
+      .eq("blocked_id", blockedId);
+    if (error) throw error;
     return context.client.finish(NextResponse.json({ ok: true }));
   } catch {
     return context.client.finish(NextResponse.json({ error: "Could not unblock user." }, { status: 503 }));

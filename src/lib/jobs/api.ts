@@ -1,9 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
-import type { UserRole } from "@/types/database";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Profile, UserRole } from "@/types/database";
 import { createRouteClient } from "@/lib/supabase/route";
-import { getMongoDatabase, isMongoConfigured } from "@/lib/mongodb/client";
-import type { MongoProfile } from "@/lib/mongodb/models";
-import type { Db } from "mongodb";
+import { createAdminClient, isSupabaseAdminConfigured } from "@/lib/supabase/admin";
 
 export async function getJobApiContext(
   request: NextRequest,
@@ -11,7 +10,10 @@ export async function getJobApiContext(
   options?: { allowIncompleteOnboarding?: boolean },
 ) {
   const client = createRouteClient(request);
-  if (!client) return { response: NextResponse.json({ error: "Phone sign-in is not configured." }, { status: 503 }) } as const;
+  if (!client || !isSupabaseAdminConfigured()) {
+    return { response: NextResponse.json({ error: "Supabase is not configured." }, { status: 503 }) } as const;
+  }
+
   const {
     data: { user },
     error: authError,
@@ -19,20 +21,24 @@ export async function getJobApiContext(
   if (authError || !user) {
     return { response: client.finish(NextResponse.json({ error: "Sign in to continue." }, { status: 401 })) } as const;
   }
-  if (!isMongoConfigured()) {
-    return { response: client.finish(NextResponse.json({ error: "MongoDB Atlas is not configured." }, { status: 503 })) } as const;
-  }
 
-  let db: Db;
-  let profile: MongoProfile | null;
+  let db: SupabaseClient;
+  let profile: Profile | null = null;
   try {
-    db = await getMongoDatabase();
-    profile = await db.collection<MongoProfile>("profiles").findOne({ _id: user.id });
+    db = createAdminClient();
+    const { data, error } = await db
+      .from("profiles")
+      .select("*")
+      .eq("id", user.id)
+      .maybeSingle();
+    if (error) throw error;
+    profile = data as Profile | null;
   } catch {
     return {
-      response: client.finish(NextResponse.json({ error: "MongoDB Atlas is unavailable. Please try again shortly." }, { status: 503 })),
+      response: client.finish(NextResponse.json({ error: "Supabase is unavailable. Please try again shortly." }, { status: 503 })),
     } as const;
   }
+
   if (!profile || profile.deleted_at) {
     return { response: client.finish(NextResponse.json({ error: "Your account profile is not ready yet." }, { status: 404 })) } as const;
   }
@@ -56,6 +62,7 @@ export async function getJobApiContext(
       response: client.finish(NextResponse.json({ error: "Complete your profile before continuing." }, { status: 409 })),
     } as const;
   }
+
   return { client, user, profile, db } as const;
 }
 

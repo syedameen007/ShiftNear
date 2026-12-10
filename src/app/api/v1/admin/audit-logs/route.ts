@@ -1,14 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getJobApiContext } from "@/lib/jobs/api";
-import { serializeMongo } from "@/lib/mongodb/client";
-import type { MongoAuditLog } from "@/lib/mongodb/models";
 
 export async function GET(request: NextRequest) {
   const context = await getJobApiContext(request, "admin", { allowIncompleteOnboarding: true });
   if ("response" in context) return context.response;
+
   try {
-    const logs = await context.db.collection<MongoAuditLog>("audit_logs").find({}).sort({ created_at: -1 }).limit(100).toArray();
-    return context.client.finish(NextResponse.json({ logs: serializeMongo(logs) }));
+    const { data, error } = await context.db
+      .from("audit_logs")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(100);
+    if (error) throw error;
+    return context.client.finish(NextResponse.json({ logs: data ?? [] }));
   } catch {
     return context.client.finish(NextResponse.json({ error: "Could not load audit logs." }, { status: 503 }));
   }

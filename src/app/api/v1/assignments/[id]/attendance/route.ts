@@ -1,16 +1,9 @@
-import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { computeReliabilityScore, nextAssignmentStatus } from "@/lib/assignments/rules";
 import { getJobApiContext, readJson } from "@/lib/jobs/api";
-import { serializeMongo } from "@/lib/mongodb/client";
-import type {
-  MongoAssignment,
-  MongoAssignmentEvent,
-  MongoAttendanceRecord,
-  MongoWorkerProfile,
-} from "@/lib/mongodb/models";
 import { createNotification } from "@/lib/notifications/service";
+import type { Assignment, WorkerProfile } from "@/types/database";
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -29,7 +22,13 @@ export async function POST(request: NextRequest, { params }: Context) {
   }
 
   try {
-    const assignment = await context.db.collection<MongoAssignment>("assignments").findOne({ _id: id });
+    const { data: assignRow, error: fetchErr } = await context.db
+      .from("assignments")
+      .select("*")
+      .eq("id", id)
+      .maybeSingle();
+    if (fetchErr) throw fetchErr;
+    const assignment = assignRow as Assignment | null;
     if (!assignment) return context.client.finish(NextResponse.json({ error: "Assignment not found." }, { status: 404 }));
 
     const isParty = assignment.worker_id === context.user.id || assignment.employer_id === context.user.id;
@@ -42,41 +41,39 @@ export async function POST(request: NextRequest, { params }: Context) {
       );
     }
 
-    const now = new Date();
-    const updated = await context.db.collection<MongoAssignment>("assignments").findOneAndUpdate(
-      { _id: id, status: assignment.status },
-      {
-        $set: {
-          status: nextStatus,
-          ...(nextStatus === "CHECKED_IN" ? { checked_in_at: now } : { no_show_at: now }),
-          updated_at: now,
-        },
-      },
-      { returnDocument: "after" },
-    );
-    if (!updated) return context.client.finish(NextResponse.json({ error: "Assignment changed. Refresh and try again." }, { status: 409 }));
+    const nowIso = new Date().toISOString();
+    const { data: updated, error: updErr } = await context.db
+      .from("assignments")
+      .update({
+        status: nextStatus,
+        ...(nextStatus === "CHECKED_IN" ? { checked_in_at: nowIso } : { no_show_at: nowIso }),
+      })
+      .eq("id", id)
+      .eq("status", assignment.status)
+      .select("*")
+      .maybeSingle();
 
-    const recordId = randomUUID();
-    const eventId = randomUUID();
+    if (updErr) throw updErr;
+    if (!updated) {
+      return context.client.finish(NextResponse.json({ error: "Assignment changed. Refresh and try again." }, { status: 409 }));
+    }
+
     await Promise.all([
-      context.db.collection<MongoAttendanceRecord>("attendance_records").updateOne(
-        { assignment_id: id },
+      context.db.from("attendance_records").upsert(
         {
-          $setOnInsert: { _id: recordId, id: recordId, assignment_id: id, job_id: assignment.job_id, worker_id: assignment.worker_id, employer_id: assignment.employer_id, created_at: now },
-          $set: {
-            status: nextStatus === "CHECKED_IN" ? "CHECKED_IN" : "NO_SHOW",
-            ...(nextStatus === "CHECKED_IN" ? { check_in_at: now } : { check_in_at: null }),
-            check_out_at: null,
-            recorded_by: context.user.id,
-            notes: parsed.data.notes ?? null,
-            updated_at: now,
-          },
+          assignment_id: id,
+          job_id: assignment.job_id,
+          worker_id: assignment.worker_id,
+          employer_id: assignment.employer_id,
+          status: nextStatus === "CHECKED_IN" ? "CHECKED_IN" : "NO_SHOW",
+          check_in_at: nextStatus === "CHECKED_IN" ? nowIso : null,
+          check_out_at: null,
+          recorded_by: context.user.id,
+          notes: parsed.data.notes ?? null,
         },
-        { upsert: true },
+        { onConflict: "assignment_id" },
       ),
-      context.db.collection<MongoAssignmentEvent>("assignment_events").insertOne({
-        _id: eventId,
-        id: eventId,
+      context.db.from("assignment_events").insert({
         assignment_id: id,
         job_id: assignment.job_id,
         actor_id: context.user.id,
@@ -85,26 +82,33 @@ export async function POST(request: NextRequest, { params }: Context) {
         from_status: assignment.status,
         to_status: nextStatus,
         note: parsed.data.notes ?? null,
-        created_at: now,
       }),
     ]);
 
     if (nextStatus === "NO_SHOW") {
-      const workerAssignments = await context.db
-        .collection<MongoAssignment>("assignments")
-        .find({ worker_id: assignment.worker_id })
-        .toArray();
+      const [{ data: workerAssignments }, { data: workerRow }] = await Promise.all([
+        context.db.from("assignments").select("status").eq("worker_id", assignment.worker_id),
+        context.db.from("worker_profiles").select("reliability").eq("id", assignment.worker_id).maybeSingle(),
+      ]);
+      const rows = (workerAssignments ?? []) as Pick<Assignment, "status">[];
+      const currentRel = (workerRow as Pick<WorkerProfile, "reliability"> | null)?.reliability;
       const reliability = computeReliabilityScore({
-        completedAssignments: workerAssignments.filter((a) => a.status === "COMPLETED").length,
-        noShows: workerAssignments.filter((a) => a.status === "NO_SHOW").length,
-        cancellations: workerAssignments.filter((a) => a.status === "CANCELLED").length,
-        disputes: workerAssignments.filter((a) => a.status === "DISPUTED").length,
-        averageRating: null,
+        completedAssignments: rows.filter((a) => a.status === "COMPLETED").length,
+        noShows: rows.filter((a) => a.status === "NO_SHOW").length,
+        cancellations: rows.filter((a) => a.status === "CANCELLED").length,
+        disputes: rows.filter((a) => a.status === "DISPUTED").length,
+        averageRating: currentRel?.average_rating ?? null,
       });
-      await context.db.collection<MongoWorkerProfile>("worker_profiles").updateOne(
-        { _id: assignment.worker_id },
-        { $set: { "reliability.no_shows": reliability.no_shows, "reliability.score": reliability.score } },
-      );
+      await context.db
+        .from("worker_profiles")
+        .update({
+          reliability: {
+            ...(currentRel ?? {}),
+            ...reliability,
+            review_count: currentRel?.review_count ?? 0,
+          },
+        })
+        .eq("id", assignment.worker_id);
     }
 
     if (nextStatus === "CHECKED_IN") {
@@ -117,7 +121,7 @@ export async function POST(request: NextRequest, { params }: Context) {
       }).catch(() => undefined);
     }
 
-    return context.client.finish(NextResponse.json({ assignment: serializeMongo(updated) }));
+    return context.client.finish(NextResponse.json({ assignment: updated }));
   } catch {
     return context.client.finish(NextResponse.json({ error: "Could not record attendance." }, { status: 503 }));
   }

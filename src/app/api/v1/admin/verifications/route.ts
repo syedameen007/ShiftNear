@@ -1,11 +1,9 @@
-import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { recordAuditLog } from "@/lib/audit";
 import { getJobApiContext, readJson } from "@/lib/jobs/api";
-import { serializeMongo } from "@/lib/mongodb/client";
-import type { MongoAdminAction, MongoBusiness, MongoBusinessVerification, MongoJob } from "@/lib/mongodb/models";
 import { createNotification } from "@/lib/notifications/service";
+import type { Business, BusinessVerification } from "@/types/database";
 
 const reviewVerificationSchema = z.object({
   verificationId: z.string().uuid(),
@@ -18,20 +16,23 @@ export async function GET(request: NextRequest) {
   if ("response" in context) return context.response;
 
   try {
-    const submissions = await context.db
-      .collection<MongoBusinessVerification>("business_verifications")
-      .find({})
-      .sort({ submitted_at: -1 })
-      .limit(100)
-      .toArray();
+    const { data: subRows, error } = await context.db
+      .from("business_verifications")
+      .select("*")
+      .order("submitted_at", { ascending: false })
+      .limit(100);
+    if (error) throw error;
+
+    const submissions = (subRows ?? []) as BusinessVerification[];
     const businessIds = [...new Set(submissions.map((s) => s.business_id))];
-    const businesses = businessIds.length
-      ? await context.db.collection<MongoBusiness>("businesses").find({ _id: { $in: businessIds } }).toArray()
-      : [];
-    const bizMap = new Map(businesses.map((b) => [b.id, b]));
+    const { data: bizRows } = businessIds.length
+      ? await context.db.from("businesses").select("*").in("id", businessIds)
+      : { data: [] };
+
+    const bizMap = new Map(((bizRows ?? []) as Business[]).map((b) => [b.id, b]));
     return context.client.finish(
       NextResponse.json({
-        verifications: submissions.map((s) => serializeMongo({ ...s, business: bizMap.get(s.business_id) ?? null })),
+        verifications: submissions.map((s) => ({ ...s, business: bizMap.get(s.business_id) ?? null })),
       }),
     );
   } catch {
@@ -48,48 +49,45 @@ export async function PATCH(request: NextRequest) {
   }
 
   try {
-    const now = new Date();
-    const submission = await context.db.collection<MongoBusinessVerification>("business_verifications").findOneAndUpdate(
-      { _id: parsed.data.verificationId },
-      {
-        $set: {
-          status: parsed.data.decision,
-          admin_notes: parsed.data.adminNotes ?? null,
-          reviewed_by: context.user.id,
-          reviewed_at: now,
-          updated_at: now,
-        },
-      },
-      { returnDocument: "after" },
-    );
-    if (!submission) return context.client.finish(NextResponse.json({ error: "Verification submission not found." }, { status: 404 }));
+    const nowIso = new Date().toISOString();
+    const { data: subRow, error } = await context.db
+      .from("business_verifications")
+      .update({
+        status: parsed.data.decision,
+        admin_notes: parsed.data.adminNotes ?? null,
+        reviewed_by: context.user.id,
+        reviewed_at: nowIso,
+      })
+      .eq("id", parsed.data.verificationId)
+      .select("*")
+      .maybeSingle();
+
+    if (error) throw error;
+    const submission = subRow as BusinessVerification | null;
+    if (!submission) {
+      return context.client.finish(NextResponse.json({ error: "Verification submission not found." }, { status: 404 }));
+    }
 
     const isVerified = parsed.data.decision === "VERIFIED";
     await Promise.all([
-      context.db.collection<MongoBusiness>("businesses").updateOne(
-        { _id: submission.business_id },
-        {
-          $set: {
-            verification_status: parsed.data.decision,
-            verification_notes: parsed.data.adminNotes ?? null,
-            verified_at: isVerified ? now.toISOString() : null,
-            updated_at: now.toISOString(),
-          },
-        },
-      ),
-      context.db.collection<MongoJob>("jobs").updateMany(
-        { business_id: submission.business_id },
-        { $set: { employer_verified_snapshot: isVerified, updated_at: now } },
-      ),
-      context.db.collection<MongoAdminAction>("admin_actions").insertOne({
-        _id: randomUUID(),
-        id: randomUUID(),
+      context.db
+        .from("businesses")
+        .update({
+          verification_status: parsed.data.decision,
+          verification_notes: parsed.data.adminNotes ?? null,
+          verified_at: isVerified ? nowIso : null,
+        })
+        .eq("id", submission.business_id),
+      context.db
+        .from("jobs")
+        .update({ employer_verified_snapshot: isVerified })
+        .eq("business_id", submission.business_id),
+      context.db.from("admin_actions").insert({
         admin_id: context.user.id,
         action_type: `VERIFICATION_${parsed.data.decision}`,
         target_type: "business",
         target_id: submission.business_id,
         notes: parsed.data.adminNotes ?? null,
-        created_at: now,
       }),
     ]);
 
@@ -110,7 +108,7 @@ export async function PATCH(request: NextRequest) {
       actionUrl: "/employer/verification",
     }).catch(() => undefined);
 
-    return context.client.finish(NextResponse.json({ verification: serializeMongo(submission) }));
+    return context.client.finish(NextResponse.json({ verification: submission }));
   } catch {
     return context.client.finish(NextResponse.json({ error: "Could not update verification." }, { status: 503 }));
   }

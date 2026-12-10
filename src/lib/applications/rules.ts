@@ -1,5 +1,10 @@
-import type { ApplicationStatus, Profile, WorkerApplicationSnapshot, WorkerProfile } from "@/types/database";
-import type { MongoJobSchedule } from "@/lib/mongodb/models";
+import type { ApplicationStatus, JobSchedule, Profile, WorkerApplicationSnapshot, WorkerProfile } from "@/types/database";
+
+type ScheduleLike = Omit<JobSchedule, "start_at" | "end_at" | "created_at"> & {
+  start_at: string | Date | null;
+  end_at: string | Date | null;
+  created_at: string | Date;
+};
 
 export type EmployerApplicationAction = "shortlist" | "select" | "reject";
 
@@ -26,7 +31,7 @@ function parseBengaluruDateTime(date: string, time: string | null): Date | null 
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
-function firstRecurringStart(schedule: MongoJobSchedule): Date | null {
+function firstRecurringStart(schedule: ScheduleLike): Date | null {
   const startDate = schedule.recurrence_start_date;
   const endDate = schedule.recurrence_until;
   if (!startDate || !endDate || !schedule.start_time || !schedule.recurrence_days.length) return null;
@@ -44,9 +49,11 @@ function firstRecurringStart(schedule: MongoJobSchedule): Date | null {
   return null;
 }
 
-export function firstScheduledStart(schedules: MongoJobSchedule[]): Date | null {
+export function firstScheduledStart(schedules: ScheduleLike[]): Date | null {
   const starts = schedules.flatMap((schedule) => {
-    if (schedule.kind === "SPECIFIC" && schedule.start_at) return [schedule.start_at];
+    if (schedule.kind === "SPECIFIC" && schedule.start_at) {
+      return [schedule.start_at instanceof Date ? schedule.start_at : new Date(schedule.start_at)];
+    }
     if (schedule.kind === "RECURRING") {
       const start = firstRecurringStart(schedule);
       return start ? [start] : [];
@@ -56,7 +63,7 @@ export function firstScheduledStart(schedules: MongoJobSchedule[]): Date | null 
   return starts.sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
 }
 
-export function canWithdrawApplication(status: ApplicationStatus, schedules: MongoJobSchedule[], now: Date): boolean {
+export function canWithdrawApplication(status: ApplicationStatus, schedules: ScheduleLike[], now: Date): boolean {
   if (status === "APPLIED" || status === "SHORTLISTED") return true;
   if (status !== "SELECTED") return false;
   const firstStart = firstScheduledStart(schedules);

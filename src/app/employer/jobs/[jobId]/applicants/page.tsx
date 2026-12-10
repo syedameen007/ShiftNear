@@ -3,8 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { EmployerApplicants } from "@/components/applications/employer-applicants";
 import { MarketplaceHeader } from "@/components/jobs/marketplace-header";
 import { getAuthenticatedProfile } from "@/lib/auth";
-import { getMongoDatabase } from "@/lib/mongodb/client";
-import type { MongoJob } from "@/lib/mongodb/models";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 
 export const metadata: Metadata = { title: "Vacancy applicants" };
@@ -19,9 +18,13 @@ export default async function EmployerApplicantsPage({ params }: { params: Promi
   if (current.profile.role !== "employer") redirect("/dashboard");
   if (!current.profile.onboarding_completed_at) redirect("/onboarding");
   try {
-    const job = await (await getMongoDatabase())
-      .collection<MongoJob>("jobs")
-      .findOne({ _id: jobId, owner_id: current.user.id }, { projection: { _id: 1 } });
+    const db = createAdminClient();
+    const { data: job } = await db
+      .from("jobs")
+      .select("id")
+      .eq("id", jobId)
+      .eq("owner_id", current.user.id)
+      .maybeSingle();
     if (!job) notFound();
   } catch {
     notFound();

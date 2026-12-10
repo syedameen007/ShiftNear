@@ -2,18 +2,19 @@ import { z } from "zod";
 
 export const accountRoleSchema = z.enum(["worker", "employer"]);
 
-export const phoneSchema = z
+export const emailSchema = z
   .string()
   .trim()
-  .transform((value) => value.replace(/[\s()-]/g, ""))
-  .pipe(z.string().regex(/^\+[1-9]\d{7,14}$/, "Enter a phone number with country code, such as +919876543210."));
+  .email("Enter a valid email address.")
+  .max(254, "Email address is too long.")
+  .transform((value) => value.toLowerCase());
 
-export const requestOtpSchema = z.object({
-  phone: phoneSchema,
+export const requestEmailVerificationSchema = z.object({
+  email: emailSchema,
   role: accountRoleSchema,
 });
 
-export const verifyOtpSchema = z.object({
-  phone: phoneSchema,
+export const verifyEmailOtpSchema = z.object({
+  email: emailSchema,
   token: z.string().trim().regex(/^\d{6}$/, "Enter the six-digit code."),
 });

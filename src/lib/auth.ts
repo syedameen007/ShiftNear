@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import type { User } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
-import { ensureProfileForUser } from "@/lib/mongodb/profiles";
+import { ensureProfileForUser } from "@/lib/supabase/profiles";
 import type { Profile } from "@/types/database";
 
 export async function getAuthenticatedProfile(): Promise<{

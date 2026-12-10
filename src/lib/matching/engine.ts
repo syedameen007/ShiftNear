@@ -1,5 +1,5 @@
-import type { Db } from "mongodb";
-import type { MongoJob, MongoWorkerAvailability, MongoWorkerProfile } from "@/lib/mongodb/models";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Job, JobRequirements, JobSchedule, WorkerAvailability, WorkerProfile } from "@/types/database";
 import { createNotification } from "@/lib/notifications/service";
 
 export type MatchExplanation = {
@@ -9,9 +9,12 @@ export type MatchExplanation = {
 };
 
 export function scoreWorkerForJob(
-  job: Pick<MongoJob, "locality" | "category_id" | "requirements" | "schedules">,
-  worker: Pick<MongoWorkerProfile, "id" | "preferred_localities" | "preferred_categories" | "skills">,
-  availability: Array<Pick<MongoWorkerAvailability, "kind" | "date" | "day_of_week" | "is_available">>,
+  job: Pick<Job, "locality" | "category_id"> & {
+    requirements?: (Pick<JobRequirements, "required_skills"> & Record<string, unknown>) | null;
+    schedules?: Array<Pick<JobSchedule, "kind">>;
+  },
+  worker: Pick<WorkerProfile, "id" | "preferred_localities" | "preferred_categories" | "skills">,
+  availability: Array<Pick<WorkerAvailability, "kind" | "date" | "day_of_week" | "is_available">>,
 ): MatchExplanation {
   let score = 0;
   const reasons: string[] = [];
@@ -27,7 +30,9 @@ export function scoreWorkerForJob(
     reasons.push("Matches preferred job category");
   }
 
-  const requiredSkills = new Set(job.requirements.required_skills.map((s) => s.trim().toLowerCase()).filter(Boolean));
+  const requiredSkills = new Set(
+    (job.requirements?.required_skills ?? []).map((s) => s.trim().toLowerCase()).filter(Boolean),
+  );
   const matchedSkills = worker.skills.filter((s) => requiredSkills.has(s.trim().toLowerCase()));
   if (matchedSkills.length > 0) {
     score += Math.min(25, matchedSkills.length * 10);
@@ -43,31 +48,36 @@ export function scoreWorkerForJob(
   return { workerId: worker.id, score, reasons };
 }
 
-export async function notifyMatchingWorkersForJob(db: Db, job: MongoJob, maxNotifications = 50): Promise<number> {
+export async function notifyMatchingWorkersForJob(
+  db: SupabaseClient,
+  job: Job & { requirements?: JobRequirements | null; schedules?: JobSchedule[] },
+  maxNotifications = 50,
+): Promise<number> {
   if (job.status !== "ACTIVE") return 0;
 
-  const workers = await db
-    .collection<MongoWorkerProfile>("worker_profiles")
-    .find({ preferred_localities: { $in: [job.locality, "Other Bengaluru area"] } })
-    .limit(200)
-    .toArray();
+  const { data: workers } = await db
+    .from("worker_profiles")
+    .select("*")
+    .overlaps("preferred_localities", [job.locality, "Other Bengaluru area"])
+    .limit(200);
 
-  if (workers.length === 0) return 0;
+  const workerList = (workers ?? []) as WorkerProfile[];
+  if (workerList.length === 0) return 0;
 
-  const workerIds = workers.map((w) => w.id);
-  const availabilities = await db
-    .collection<MongoWorkerAvailability>("worker_availability")
-    .find({ worker_id: { $in: workerIds } })
-    .toArray();
+  const workerIds = workerList.map((w) => w.id);
+  const { data: availabilities } = await db
+    .from("worker_availability")
+    .select("*")
+    .in("worker_id", workerIds);
 
-  const availByWorker = new Map<string, MongoWorkerAvailability[]>();
-  for (const item of availabilities) {
+  const availByWorker = new Map<string, WorkerAvailability[]>();
+  for (const item of (availabilities ?? []) as WorkerAvailability[]) {
     const list = availByWorker.get(item.worker_id) ?? [];
     list.push(item);
     availByWorker.set(item.worker_id, list);
   }
 
-  const ranked = workers
+  const ranked = workerList
     .map((worker) => scoreWorkerForJob(job, worker, availByWorker.get(worker.id) ?? []))
     .filter((match) => match.score >= 40)
     .sort((a, b) => b.score - a.score)

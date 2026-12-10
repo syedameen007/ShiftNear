@@ -1,16 +1,15 @@
-import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { getMongoDatabase, isMongoConfigured } from "@/lib/mongodb/client";
-import type { MongoPayment, MongoPaymentEvent } from "@/lib/mongodb/models";
+import { createAdminClient, isSupabaseAdminConfigured } from "@/lib/supabase/admin";
 import { verifyWebhookSignature } from "@/lib/payments/rules";
+import type { PaymentRecord } from "@/types/database";
 
 export async function POST(request: NextRequest) {
   const secret = process.env.PAYMENT_WEBHOOK_SECRET;
   if (!secret) {
     return NextResponse.json({ error: "Payment webhooks are disabled until provider approval." }, { status: 501 });
   }
-  if (!isMongoConfigured()) {
-    return NextResponse.json({ error: "MongoDB Atlas is not configured." }, { status: 503 });
+  if (!isSupabaseAdminConfigured()) {
+    return NextResponse.json({ error: "Supabase is not configured." }, { status: 503 });
   }
 
   const rawBody = await request.text();
@@ -31,20 +30,26 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const db = await getMongoDatabase();
-    const payment = await db.collection<MongoPayment>("payments").findOne({ _id: payload.paymentId });
+    const db = createAdminClient();
+    const { data: payRow, error } = await db
+      .from("payments")
+      .select("*")
+      .eq("id", payload.paymentId)
+      .maybeSingle();
+    if (error) throw error;
+    const payment = payRow as PaymentRecord | null;
     if (!payment) return NextResponse.json({ error: "Payment not found." }, { status: 404 });
     if (payment.status === payload.status) return NextResponse.json({ ok: true, idempotent: true });
 
-    const now = new Date();
     await db
-      .collection<MongoPayment>("payments")
-      .updateOne({ _id: payment.id }, { $set: { status: payload.status, reference_note: payload.reference ?? payment.reference_note, updated_at: now } });
+      .from("payments")
+      .update({
+        status: payload.status,
+        reference_note: payload.reference ?? payment.reference_note,
+      })
+      .eq("id", payment.id);
 
-    const eventId = randomUUID();
-    await db.collection<MongoPaymentEvent>("payment_events").insertOne({
-      _id: eventId,
-      id: eventId,
+    await db.from("payment_events").insert({
       payment_id: payment.id,
       assignment_id: payment.assignment_id,
       actor_id: "webhook",
@@ -53,7 +58,6 @@ export async function POST(request: NextRequest) {
       from_status: payment.status,
       to_status: payload.status,
       note: payload.reference ?? null,
-      created_at: now,
     });
 
     return NextResponse.json({ ok: true });

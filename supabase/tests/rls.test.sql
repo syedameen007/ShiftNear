@@ -4,11 +4,11 @@ select plan(8);
 
 insert into auth.users (
   id, instance_id, aud, role, email, encrypted_password, email_confirmed_at,
-  raw_app_meta_data, raw_user_meta_data, created_at, updated_at, phone, phone_confirmed_at
+  raw_app_meta_data, raw_user_meta_data, created_at, updated_at
 ) values
-  ('10000000-0000-4000-8000-000000000001', null, 'authenticated', 'authenticated', 'worker-test@shiftnear.invalid', '', now(), '{"provider":"phone","providers":["phone"]}', '{"account_type":"worker"}', now(), now(), '+15550000001', now()),
-  ('10000000-0000-4000-8000-000000000002', null, 'authenticated', 'authenticated', 'employer-test@shiftnear.invalid', '', now(), '{"provider":"phone","providers":["phone"]}', '{"account_type":"employer"}', now(), now(), '+15550000002', now()),
-  ('10000000-0000-4000-8000-000000000003', null, 'authenticated', 'authenticated', 'admin-test@shiftnear.invalid', '', now(), '{"provider":"phone","providers":["phone"]}', '{"account_type":"admin"}', now(), now(), '+15550000003', now());
+  ('10000000-0000-4000-8000-000000000001', null, 'authenticated', 'authenticated', 'worker-test@shiftnear.invalid', '', now(), '{"provider":"email","providers":["email"]}', '{"account_type":"worker"}', now(), now()),
+  ('10000000-0000-4000-8000-000000000002', null, 'authenticated', 'authenticated', 'employer-test@shiftnear.invalid', '', now(), '{"provider":"email","providers":["email"]}', '{"account_type":"employer"}', now(), now()),
+  ('10000000-0000-4000-8000-000000000003', null, 'authenticated', 'authenticated', 'admin-test@shiftnear.invalid', '', now(), '{"provider":"email","providers":["email"]}', '{"account_type":"admin"}', now(), now());
 
 select is(
   (select role::text from public.profiles where id = '10000000-0000-4000-8000-000000000001'),

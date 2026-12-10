@@ -39,7 +39,11 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={`${plusJakarta.variable} ${jetbrainsMono.variable}`}>
+    <html
+      lang="en"
+      data-scroll-behavior="smooth"
+      className={`${plusJakarta.variable} ${jetbrainsMono.variable}`}
+    >
       <body className="min-h-screen bg-[#f8faf8] text-slate-950 antialiased">{children}</body>
     </html>
   );

@@ -1,10 +1,8 @@
-import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getJobApiContext, readJson } from "@/lib/jobs/api";
-import { serializeMongo } from "@/lib/mongodb/client";
-import type { MongoPayment, MongoPaymentEvent } from "@/lib/mongodb/models";
 import { createNotification } from "@/lib/notifications/service";
 import { confirmPaymentSchema, nextPaymentStatus } from "@/lib/payments/rules";
+import type { PaymentRecord } from "@/types/database";
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -15,11 +13,19 @@ export async function POST(request: NextRequest, { params }: Context) {
 
   const parsed = confirmPaymentSchema.safeParse(await readJson(request));
   if (!parsed.success) {
-    return context.client.finish(NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid payment action." }, { status: 400 }));
+    return context.client.finish(
+      NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Invalid payment action." }, { status: 400 }),
+    );
   }
 
   try {
-    const payment = await context.db.collection<MongoPayment>("payments").findOne({ _id: id });
+    const { data: payRow, error: fetchErr } = await context.db
+      .from("payments")
+      .select("*")
+      .eq("id", id)
+      .maybeSingle();
+    if (fetchErr) throw fetchErr;
+    const payment = payRow as PaymentRecord | null;
     if (!payment) return context.client.finish(NextResponse.json({ error: "Payment record not found." }, { status: 404 }));
 
     const isWorker = payment.worker_id === context.user.id;
@@ -36,29 +42,35 @@ export async function POST(request: NextRequest, { params }: Context) {
       );
     }
 
-    const now = new Date();
-    const update: Record<string, unknown> = { status: nextStatus, updated_at: now };
+    const nowIso = new Date().toISOString();
+    const update: Record<string, unknown> = { status: nextStatus };
     if (parsed.data.action === "mark_paid") {
-      update.paid_at = now;
+      update.paid_at = nowIso;
       if (parsed.data.amountPaid !== undefined) update.amount_paid = parsed.data.amountPaid;
       if (parsed.data.referenceNote !== undefined) update.reference_note = parsed.data.referenceNote;
     }
     if (parsed.data.action === "confirm_receipt") {
-      update.worker_confirmed_at = now;
+      update.worker_confirmed_at = nowIso;
     }
     if (parsed.data.action === "dispute") {
       update.dispute_reason = parsed.data.disputeReason ?? "Payment amount or status disputed.";
     }
 
-    const updated = await context.db
-      .collection<MongoPayment>("payments")
-      .findOneAndUpdate({ _id: id, status: payment.status }, { $set: update }, { returnDocument: "after" });
-    if (!updated) return context.client.finish(NextResponse.json({ error: "Payment status changed. Refresh and try again." }, { status: 409 }));
+    const { data: updated, error: updErr } = await context.db
+      .from("payments")
+      .update(update)
+      .eq("id", id)
+      .eq("status", payment.status)
+      .select("*")
+      .maybeSingle();
+    if (updErr) throw updErr;
+    if (!updated) {
+      return context.client.finish(
+        NextResponse.json({ error: "Payment status changed. Refresh and try again." }, { status: 409 }),
+      );
+    }
 
-    const eventId = randomUUID();
-    await context.db.collection<MongoPaymentEvent>("payment_events").insertOne({
-      _id: eventId,
-      id: eventId,
+    await context.db.from("payment_events").insert({
       payment_id: id,
       assignment_id: payment.assignment_id,
       actor_id: context.user.id,
@@ -67,7 +79,6 @@ export async function POST(request: NextRequest, { params }: Context) {
       from_status: payment.status,
       to_status: nextStatus,
       note: parsed.data.disputeReason ?? parsed.data.referenceNote ?? null,
-      created_at: now,
     });
 
     const recipient = isWorker ? payment.employer_id : payment.worker_id;
@@ -84,7 +95,7 @@ export async function POST(request: NextRequest, { params }: Context) {
       actionUrl: isWorker ? "/employer/payments" : "/payments",
     }).catch(() => undefined);
 
-    return context.client.finish(NextResponse.json({ payment: serializeMongo(updated) }));
+    return context.client.finish(NextResponse.json({ payment: updated }));
   } catch {
     return context.client.finish(NextResponse.json({ error: "Could not update payment." }, { status: 503 }));
   }

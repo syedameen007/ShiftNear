@@ -1,8 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getJobApiContext, readJson } from "@/lib/jobs/api";
-import { serializeMongo } from "@/lib/mongodb/client";
-import type { MongoBusiness, MongoJob } from "@/lib/mongodb/models";
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -21,12 +19,13 @@ export async function PATCH(request: NextRequest, { params }: Context) {
   if ("response" in context) return context.response;
   const parsed = patchBusinessSchema.safeParse(await readJson(request));
   if (!parsed.success) {
-    return context.client.finish(NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Check business details." }, { status: 400 }));
+    return context.client.finish(
+      NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Check business details." }, { status: 400 }),
+    );
   }
 
   try {
-    const now = new Date().toISOString();
-    const updateFields: Record<string, unknown> = { updated_at: now };
+    const updateFields: Record<string, unknown> = {};
     if (parsed.data.name !== undefined) updateFields.name = parsed.data.name;
     if (parsed.data.category !== undefined) updateFields.category = parsed.data.category;
     if (parsed.data.address !== undefined) updateFields.address = parsed.data.address;
@@ -34,17 +33,26 @@ export async function PATCH(request: NextRequest, { params }: Context) {
     if (parsed.data.description !== undefined) updateFields.description = parsed.data.description;
     if (parsed.data.safeMeetingPoint !== undefined) updateFields.safe_meeting_point = parsed.data.safeMeetingPoint;
 
-    const updated = await context.db
-      .collection<MongoBusiness>("businesses")
-      .findOneAndUpdate({ _id: id, owner_id: context.user.id }, { $set: updateFields }, { returnDocument: "after" });
+    const { data: updated, error } = await context.db
+      .from("businesses")
+      .update(updateFields)
+      .eq("id", id)
+      .eq("owner_id", context.user.id)
+      .select("*")
+      .maybeSingle();
+
+    if (error) throw error;
     if (!updated) return context.client.finish(NextResponse.json({ error: "Business not found." }, { status: 404 }));
 
     if (parsed.data.name) {
       await context.db
-        .collection<MongoJob>("jobs")
-        .updateMany({ owner_id: context.user.id, status: { $in: ["DRAFT", "ACTIVE", "PAUSED"] } }, { $set: { business_name_snapshot: parsed.data.name } });
+        .from("jobs")
+        .update({ business_name_snapshot: parsed.data.name })
+        .eq("owner_id", context.user.id)
+        .in("status", ["DRAFT", "ACTIVE", "PAUSED"]);
     }
-    return context.client.finish(NextResponse.json({ business: serializeMongo(updated) }));
+
+    return context.client.finish(NextResponse.json({ business: updated }));
   } catch {
     return context.client.finish(NextResponse.json({ error: "Could not update business profile." }, { status: 503 }));
   }

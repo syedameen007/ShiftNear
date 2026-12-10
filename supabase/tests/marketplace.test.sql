@@ -3,10 +3,10 @@ select plan(16);
 
 insert into auth.users (
   id, instance_id, aud, role, email, encrypted_password, email_confirmed_at,
-  raw_app_meta_data, raw_user_meta_data, created_at, updated_at, phone, phone_confirmed_at
+  raw_app_meta_data, raw_user_meta_data, created_at, updated_at
 ) values
-  ('20000000-0000-4000-8000-000000000001', null, 'authenticated', 'authenticated', 'market-worker@shiftnear.invalid', '', now(), '{"provider":"phone","providers":["phone"]}', '{"account_type":"worker"}', now(), now(), '+15550000011', now()),
-  ('20000000-0000-4000-8000-000000000002', null, 'authenticated', 'authenticated', 'market-employer@shiftnear.invalid', '', now(), '{"provider":"phone","providers":["phone"]}', '{"account_type":"employer"}', now(), now(), '+15550000012', now());
+  ('20000000-0000-4000-8000-000000000001', null, 'authenticated', 'authenticated', 'market-worker@shiftnear.invalid', '', now(), '{"provider":"email","providers":["email"]}', '{"account_type":"worker"}', now(), now()),
+  ('20000000-0000-4000-8000-000000000002', null, 'authenticated', 'authenticated', 'market-employer@shiftnear.invalid', '', now(), '{"provider":"email","providers":["email"]}', '{"account_type":"employer"}', now(), now());
 
 select is((select count(*) from public.job_categories where is_active), 12::bigint, 'seeded marketplace categories are available');
 

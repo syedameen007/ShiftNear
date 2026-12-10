@@ -1,11 +1,9 @@
-import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { nextAssignmentStatus } from "@/lib/assignments/rules";
 import { getJobApiContext, readJson } from "@/lib/jobs/api";
-import { serializeMongo } from "@/lib/mongodb/client";
-import type { MongoAssignment, MongoAssignmentEvent } from "@/lib/mongodb/models";
 import { createNotification } from "@/lib/notifications/service";
+import type { Assignment } from "@/types/database";
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -24,7 +22,13 @@ export async function PATCH(request: NextRequest, { params }: Context) {
   }
 
   try {
-    const assignment = await context.db.collection<MongoAssignment>("assignments").findOne({ _id: id });
+    const { data: assignRow, error: fetchErr } = await context.db
+      .from("assignments")
+      .select("*")
+      .eq("id", id)
+      .maybeSingle();
+    if (fetchErr) throw fetchErr;
+    const assignment = assignRow as Assignment | null;
     if (!assignment) return context.client.finish(NextResponse.json({ error: "Assignment not found." }, { status: 404 }));
 
     const isOwner = assignment.worker_id === context.user.id || assignment.employer_id === context.user.id;
@@ -39,20 +43,26 @@ export async function PATCH(request: NextRequest, { params }: Context) {
       );
     }
 
-    const now = new Date();
-    const setFields: Record<string, unknown> = { status: nextStatus, updated_at: now };
-    if (nextStatus === "CONFIRMED") setFields.worker_confirmed_at = now;
-    if (nextStatus === "CANCELLED") setFields.cancelled_at = now;
+    const nowIso = new Date().toISOString();
+    const setFields: Record<string, unknown> = { status: nextStatus };
+    if (nextStatus === "CONFIRMED") setFields.worker_confirmed_at = nowIso;
+    if (nextStatus === "CANCELLED") setFields.cancelled_at = nowIso;
 
-    const updated = await context.db
-      .collection<MongoAssignment>("assignments")
-      .findOneAndUpdate({ _id: id, status: assignment.status }, { $set: setFields }, { returnDocument: "after" });
-    if (!updated) return context.client.finish(NextResponse.json({ error: "Assignment state changed. Refresh and try again." }, { status: 409 }));
+    const { data: updated, error: updErr } = await context.db
+      .from("assignments")
+      .update(setFields)
+      .eq("id", id)
+      .eq("status", assignment.status)
+      .select("*")
+      .maybeSingle();
+    if (updErr) throw updErr;
+    if (!updated) {
+      return context.client.finish(
+        NextResponse.json({ error: "Assignment state changed. Refresh and try again." }, { status: 409 }),
+      );
+    }
 
-    const eventId = randomUUID();
-    await context.db.collection<MongoAssignmentEvent>("assignment_events").insertOne({
-      _id: eventId,
-      id: eventId,
+    await context.db.from("assignment_events").insert({
       assignment_id: id,
       job_id: assignment.job_id,
       actor_id: context.user.id,
@@ -61,7 +71,6 @@ export async function PATCH(request: NextRequest, { params }: Context) {
       from_status: assignment.status,
       to_status: nextStatus,
       note: parsed.data.note ?? null,
-      created_at: now,
     });
 
     const recipientId = context.user.id === assignment.worker_id ? assignment.employer_id : assignment.worker_id;
@@ -83,7 +92,7 @@ export async function PATCH(request: NextRequest, { params }: Context) {
       }).catch(() => undefined);
     }
 
-    return context.client.finish(NextResponse.json({ assignment: serializeMongo(updated) }));
+    return context.client.finish(NextResponse.json({ assignment: updated }));
   } catch {
     return context.client.finish(NextResponse.json({ error: "Could not update assignment." }, { status: 503 }));
   }

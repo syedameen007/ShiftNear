@@ -1,10 +1,7 @@
-import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { recordAuditLog } from "@/lib/audit";
 import { getJobApiContext, readJson } from "@/lib/jobs/api";
-import { serializeMongo } from "@/lib/mongodb/client";
-import type { MongoAdminAction, MongoJob } from "@/lib/mongodb/models";
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -21,22 +18,24 @@ export async function PATCH(request: NextRequest, { params }: Context) {
   if (!parsed.success) return context.client.finish(NextResponse.json({ error: "Invalid moderation status." }, { status: 400 }));
 
   try {
-    const now = new Date();
-    const updated = await context.db
-      .collection<MongoJob>("jobs")
-      .findOneAndUpdate({ _id: id }, { $set: { status: parsed.data.status, updated_at: now } }, { returnDocument: "after" });
+    const { data: updated, error } = await context.db
+      .from("jobs")
+      .update({ status: parsed.data.status })
+      .eq("id", id)
+      .select("*")
+      .maybeSingle();
+
+    if (error) throw error;
     if (!updated) return context.client.finish(NextResponse.json({ error: "Vacancy not found." }, { status: 404 }));
 
-    await context.db.collection<MongoAdminAction>("admin_actions").insertOne({
-      _id: randomUUID(),
-      id: randomUUID(),
+    await context.db.from("admin_actions").insert({
       admin_id: context.user.id,
       action_type: `JOB_STATUS_${parsed.data.status}`,
       target_type: "job",
       target_id: id,
       notes: parsed.data.notes ?? null,
-      created_at: now,
     });
+
     await recordAuditLog(context.db, {
       actorId: context.user.id,
       actorRole: "admin",
@@ -44,7 +43,8 @@ export async function PATCH(request: NextRequest, { params }: Context) {
       resourceType: "job",
       resourceId: id,
     });
-    return context.client.finish(NextResponse.json({ job: serializeMongo(updated) }));
+
+    return context.client.finish(NextResponse.json({ job: updated }));
   } catch {
     return context.client.finish(NextResponse.json({ error: "Could not moderate vacancy." }, { status: 503 }));
   }

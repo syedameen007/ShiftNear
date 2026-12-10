@@ -1,23 +1,28 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getJobApiContext } from "@/lib/jobs/api";
-import type { MongoApplication, MongoAssignment, MongoJob, MongoPayment } from "@/lib/mongodb/models";
+import type { Application, Assignment, Job, PaymentRecord } from "@/types/database";
 
 export async function GET(request: NextRequest) {
   const context = await getJobApiContext(request, "employer");
   if ("response" in context) return context.response;
 
   try {
-    const [jobs, applications, assignments, payments] = await Promise.all([
-      context.db.collection<MongoJob>("jobs").find({ owner_id: context.user.id }).toArray(),
-      context.db.collection<MongoApplication>("applications").find({ employer_id: context.user.id }).toArray(),
-      context.db.collection<MongoAssignment>("assignments").find({ employer_id: context.user.id }).toArray(),
-      context.db.collection<MongoPayment>("payments").find({ employer_id: context.user.id }).toArray(),
+    const [{ data: jobRows }, { data: appRows }, { data: assignRows }, { data: payRows }] = await Promise.all([
+      context.db.from("jobs").select("status").eq("owner_id", context.user.id),
+      context.db.from("applications").select("status").eq("employer_id", context.user.id),
+      context.db.from("assignments").select("status").eq("employer_id", context.user.id),
+      context.db.from("payments").select("amount_due, amount_paid, status").eq("employer_id", context.user.id),
     ]);
 
-    const totalPaid = payments.reduce((sum, p) => sum + (p.amount_paid || 0), 0);
+    const jobs = (jobRows ?? []) as Pick<Job, "status">[];
+    const applications = (appRows ?? []) as Pick<Application, "status">[];
+    const assignments = (assignRows ?? []) as Pick<Assignment, "status">[];
+    const payments = (payRows ?? []) as Pick<PaymentRecord, "amount_due" | "amount_paid" | "status">[];
+
+    const totalPaid = payments.reduce((sum, p) => sum + (Number(p.amount_paid) || 0), 0);
     const totalPending = payments
       .filter((p) => p.status === "PENDING" || p.status === "NOT_STARTED")
-      .reduce((sum, p) => sum + Math.max(0, (p.amount_due || 0) - (p.amount_paid || 0)), 0);
+      .reduce((sum, p) => sum + Math.max(0, (Number(p.amount_due) || 0) - (Number(p.amount_paid) || 0)), 0);
 
     return context.client.finish(
       NextResponse.json({

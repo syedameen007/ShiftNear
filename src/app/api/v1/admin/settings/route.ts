@@ -2,8 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { recordAuditLog } from "@/lib/audit";
 import { getJobApiContext, readJson } from "@/lib/jobs/api";
-import { serializeMongo } from "@/lib/mongodb/client";
-import type { MongoPlatformSettings } from "@/lib/mongodb/models";
+import type { PlatformSettings } from "@/types/database";
 
 const settingsSchema = z.object({
   launch_areas: z.array(z.string().trim().min(2).max(80)).min(1).max(20).optional(),
@@ -14,8 +13,7 @@ const settingsSchema = z.object({
   enable_mediated_payments: z.boolean().optional(),
 });
 
-const defaultSettings: Omit<MongoPlatformSettings, "updated_at"> = {
-  _id: "default",
+const defaultSettings: Omit<PlatformSettings, "updated_at"> = {
   id: "default",
   launch_areas: ["Whitefield", "Marathahalli", "Brookefield"],
   auto_pause_day_1: 3,
@@ -29,10 +27,16 @@ const defaultSettings: Omit<MongoPlatformSettings, "updated_at"> = {
 export async function GET(request: NextRequest) {
   const context = await getJobApiContext(request, "admin", { allowIncompleteOnboarding: true });
   if ("response" in context) return context.response;
+
   try {
-    const doc = await context.db.collection<MongoPlatformSettings>("platform_settings").findOne({ _id: "default" });
+    const { data, error } = await context.db
+      .from("platform_settings")
+      .select("*")
+      .eq("id", "default")
+      .maybeSingle();
+    if (error) throw error;
     return context.client.finish(
-      NextResponse.json({ settings: serializeMongo(doc ?? { ...defaultSettings, updated_at: new Date() }) }),
+      NextResponse.json({ settings: data ?? { ...defaultSettings, updated_at: new Date().toISOString() } }),
     );
   } catch {
     return context.client.finish(NextResponse.json({ error: "Could not load platform settings." }, { status: 503 }));
@@ -43,18 +47,34 @@ export async function PATCH(request: NextRequest) {
   const context = await getJobApiContext(request, "admin", { allowIncompleteOnboarding: true });
   if ("response" in context) return context.response;
   const parsed = settingsSchema.safeParse(await readJson(request));
-  if (!parsed.success) return context.client.finish(NextResponse.json({ error: "Invalid platform settings." }, { status: 400 }));
+  if (!parsed.success) {
+    return context.client.finish(NextResponse.json({ error: "Invalid platform settings." }, { status: 400 }));
+  }
 
   try {
-    const now = new Date();
-    const updated = await context.db.collection<MongoPlatformSettings>("platform_settings").findOneAndUpdate(
-      { _id: "default" },
-      {
-        $setOnInsert: defaultSettings,
-        $set: { ...parsed.data, updated_by: context.user.id, updated_at: now },
-      },
-      { upsert: true, returnDocument: "after" },
-    );
+    const { data: existing } = await context.db
+      .from("platform_settings")
+      .select("*")
+      .eq("id", "default")
+      .maybeSingle();
+
+    const { data: updated, error } = await context.db
+      .from("platform_settings")
+      .upsert(
+        {
+          ...defaultSettings,
+          ...(existing ?? {}),
+          ...parsed.data,
+          id: "default",
+          updated_by: context.user.id,
+        },
+        { onConflict: "id" },
+      )
+      .select("*")
+      .single();
+
+    if (error) throw error;
+
     await recordAuditLog(context.db, {
       actorId: context.user.id,
       actorRole: "admin",
@@ -62,7 +82,8 @@ export async function PATCH(request: NextRequest) {
       resourceType: "platform_settings",
       resourceId: "default",
     });
-    return context.client.finish(NextResponse.json({ settings: serializeMongo(updated) }));
+
+    return context.client.finish(NextResponse.json({ settings: updated }));
   } catch {
     return context.client.finish(NextResponse.json({ error: "Could not save platform settings." }, { status: 503 }));
   }

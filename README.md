@@ -7,15 +7,15 @@ ShiftNear is a hyperlocal employment marketplace launching in Bengaluru (Whitefi
 ## Stack
 
 - **Frontend:** Next.js 16 App Router, React 19, TypeScript (strict), Tailwind CSS v4, Lucide icons, Plus Jakarta Sans
-- **Database:** MongoDB Atlas (official `mongodb` Node.js driver, `2dsphere` geospatial index, transactional selection & counters)
-- **Authentication:** Supabase Auth (Phone OTP + cookie-based SSR sessions)
+- **Database:** Supabase Postgres (service-role operations stay server-side)
+- **Authentication:** Supabase Auth (email verification links with optional email OTP + cookie-based SSR sessions)
 - **Testing:** Vitest, ESLint, TypeScript (`tsc --noEmit`), Playwright E2E
 
-MongoDB credentials remain strictly server-side (`MONGODB_URI` is never exposed to browser code).
+The Supabase service-role key remains strictly server-side and is never exposed to browser code.
 
 ## Core Features
 
-- **Marketplace & Search:** 12 seeded categories, locality/radius/`2dsphere` nearest search, pay/schedule/benefits/verified filters, saved vacancies, and Google Maps links.
+- **Marketplace & Search:** 12 seeded categories, locality/radius/PostGIS nearest search, pay/schedule/benefits/verified filters, saved vacancies, and Google Maps links.
 - **Vacancy Lifecycle & Reminders:** Draft, Active, Paused, Filled, Expired, Cancelled, Under Review; Day 3 & Day 6 confirmation reminders with idempotent Day 7+ auto-pause (`/api/v1/cron/vacancy-reminders` & `/api/v1/cron/expire-vacancies`).
 - **Applications & Atomic Selection:** One-tap apply with privacy-safe worker snapshots (no phone or DOB exposed), transactional worker selection + capacity counters, and pre-shift withdrawal reopening.
 - **Availability & Explainable Matching:** Worker recurring/date availability calendar with confirmed-shift conflict detection and automated explainable job match alerts.
@@ -26,7 +26,7 @@ MongoDB credentials remain strictly server-side (`MONGODB_URI` is never exposed 
 
 ## Setup
 
-Requirements: Node.js 22+ (recommended; also compatible with Node 20 for local dev), npm, a MongoDB Atlas database user, and a Supabase project with Phone authentication enabled.
+Requirements: Node.js 22 or later, npm, and a Supabase project with the project migrations applied and Email authentication enabled.
 
 1. Copy `.env.example` to `.env.local`:
 
@@ -34,24 +34,20 @@ Requirements: Node.js 22+ (recommended; also compatible with Node 20 for local d
    Copy-Item .env.example .env.local
    ```
 
-2. Configure environment variables in `.env.local`:
-   - `MONGODB_URI`: MongoDB Atlas connection string (`Connect → Drivers`)
-   - `MONGODB_DB_NAME`: `shiftnear`
-   - `NEXT_PUBLIC_SUPABASE_URL` & `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`: Supabase Auth Phone OTP credentials
-   - `CRON_SECRET`: Shared secret for scheduled reminder/expiry cron calls
-   - Optional integrations: `GOOGLE_MAPS_API_KEY`, `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`, `FCM_*`, `PAYMENT_WEBHOOK_SECRET`
+2. Configure the required Supabase environment variables in `.env.local`:
+   - `NEXT_PUBLIC_SUPABASE_URL`
+   - `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`
+   - `SUPABASE_SERVICE_ROLE_KEY` (server-side only)
+   - `CRON_SECRET` and `PAYMENT_WEBHOOK_SECRET` for the corresponding protected endpoints
+   - Optional integrations: `GOOGLE_MAPS_API_KEY`, `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`, and `FCM_*`
+   - Enable email confirmations and configure email delivery under Supabase Authentication settings. Add `http://127.0.0.1:3000/auth/callback` and `http://localhost:3000/auth/callback` to the redirect allow list for local development, plus your deployed callback URL. Supabase's default SMTP is limited to project team addresses; configure custom SMTP for general users.
+   - Supabase sends a verification link by default. To support the six-digit fallback in the login form, include `{{ .Token }}` in both the Confirm signup and Magic link or OTP email templates.
 3. Install dependencies and start the app:
 
    ```powershell
    npm install
    npm run dev
    ```
-
-Check MongoDB Atlas connectivity:
-
-```powershell
-npm run db:check
-```
 
 ## Verification
 
@@ -71,9 +67,8 @@ src/
   app/               App Router pages (worker, employer, admin, shared) and API v1 routes
   components/        UI design system, layout shell, and feature components
   lib/               Domain rules (assignments, availability, matching, payments, reviews, reminders, security)
-  lib/mongodb/       Atlas client, indexes, seed data, and document models
-  lib/supabase/      Auth-only SSR/route clients and session proxy
+  lib/supabase/      Supabase clients, data access, and session proxy
   types/             Shared TypeScript domain types
 tests/e2e/           Playwright end-to-end tests
-supabase/            Historical PostgreSQL artifacts (not used by the MongoDB-backed app)
+supabase/            Postgres migrations and database tests
 ```

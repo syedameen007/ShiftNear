@@ -6,15 +6,18 @@ import { AuthForm } from "@/components/auth-form";
 import { Brand } from "@/components/brand";
 import { Card } from "@/components/ui/card";
 import { getAuthenticatedProfile } from "@/lib/auth";
+import { isSupabaseAdminConfigured } from "@/lib/supabase/admin";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
-import { isMongoConfigured } from "@/lib/mongodb/client";
 
 export const metadata: Metadata = { title: "Sign in or create an account" };
 
-export default async function LoginPage({ searchParams }: { searchParams: Promise<{ role?: string }> }) {
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ role?: string; error?: string }> }) {
   const params = await searchParams;
   const role = params.role === "employer" ? "employer" : "worker";
-  const configured = isSupabaseConfigured() && isMongoConfigured();
+  const initialError = params.error === "email-verification"
+    ? "That verification link is invalid or expired. Request a new email to continue."
+    : null;
+  const configured = isSupabaseConfigured() && isSupabaseAdminConfigured();
   if (configured) {
     const current = await getAuthenticatedProfile();
     if (current) redirect(current.profile.onboarding_completed_at ? "/dashboard" : "/onboarding");
@@ -36,8 +39,8 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
             <Link href="/" className="mb-6 inline-flex items-center gap-2 text-sm font-semibold text-slate-500 hover:text-slate-950 lg:hidden"><ArrowLeft aria-hidden="true" className="size-4" /> Back home</Link>
             <p className="text-xs font-bold uppercase tracking-[0.14em] text-emerald-800">Welcome to ShiftNear</p>
             <h2 className="mt-2 text-2xl font-semibold tracking-tight text-slate-950">Sign in or get started</h2>
-            <p className="mb-6 mt-2 text-sm leading-6 text-slate-500">Use your mobile number. We’ll send you a one-time code.</p>
-            <AuthForm initialRole={role} configured={configured} />
+            <p className="mb-6 mt-2 text-sm leading-6 text-slate-500">Use your email address. We’ll send you a secure verification link.</p>
+            <AuthForm initialRole={role} configured={configured} initialError={initialError} />
           </Card>
         </div>
       </div>

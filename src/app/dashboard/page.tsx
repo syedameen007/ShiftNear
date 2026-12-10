@@ -17,15 +17,9 @@ import { MarketplaceHeader } from "@/components/jobs/marketplace-header";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { getAuthenticatedProfile } from "@/lib/auth";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
-import { getMongoDatabase, withoutMongoId } from "@/lib/mongodb/client";
-import type {
-  MongoApplication,
-  MongoAssignment,
-  MongoBusiness,
-  MongoJob,
-  MongoWorkerProfile,
-} from "@/lib/mongodb/models";
+import type { Business, WorkerProfile } from "@/types/database";
 
 export const metadata: Metadata = { title: "Dashboard" };
 export const dynamic = "force-dynamic";
@@ -42,23 +36,24 @@ export default async function DashboardPage() {
   }
 
   if (profile.role === "worker") {
-    let worker: Pick<MongoWorkerProfile, "skills" | "preferred_localities" | "reliability"> | null = null;
+    let worker: Pick<WorkerProfile, "skills" | "preferred_localities" | "reliability"> | null = null;
     let applicationsCount = 0;
     let assignmentsCount = 0;
 
     try {
-      const db = await getMongoDatabase();
-      const [doc, apps, assigns] = await Promise.all([
-        db.collection<MongoWorkerProfile>("worker_profiles").findOne({ _id: profile.id }),
-        db.collection<MongoApplication>("applications").countDocuments({ worker_id: profile.id }),
-        db.collection<MongoAssignment>("assignments").countDocuments({
-          worker_id: profile.id,
-          status: { $in: ["SELECTED", "CONFIRMED", "CHECKED_IN"] },
-        }),
+      const db = createAdminClient();
+      const [docRes, appsRes, assignsRes] = await Promise.all([
+        db.from("worker_profiles").select("skills, preferred_localities, reliability").eq("id", profile.id).maybeSingle(),
+        db.from("applications").select("id", { count: "exact", head: true }).eq("worker_id", profile.id),
+        db
+          .from("assignments")
+          .select("id", { count: "exact", head: true })
+          .eq("worker_id", profile.id)
+          .in("status", ["SELECTED", "CONFIRMED", "CHECKED_IN"]),
       ]);
-      worker = doc ? withoutMongoId(doc) : null;
-      applicationsCount = apps;
-      assignmentsCount = assigns;
+      worker = (docRes.data as Pick<WorkerProfile, "skills" | "preferred_localities" | "reliability"> | null) ?? null;
+      applicationsCount = appsRes.count ?? 0;
+      assignmentsCount = assignsRes.count ?? 0;
     } catch {
       worker = null;
     }
@@ -178,23 +173,28 @@ export default async function DashboardPage() {
     );
   }
 
-  let business: Pick<MongoBusiness, "name" | "category" | "address" | "locality" | "city" | "verification_status"> | null = null;
+  let business: Pick<Business, "name" | "category" | "address" | "locality" | "city" | "verification_status"> | null = null;
   let activeVacancies = 0;
   let activeAssignments = 0;
 
   try {
-    const db = await getMongoDatabase();
-    const [bizDoc, jobsCount, assignsCount] = await Promise.all([
-      db.collection<MongoBusiness>("businesses").findOne({ owner_id: profile.id }),
-      db.collection<MongoJob>("jobs").countDocuments({ owner_id: profile.id, status: "ACTIVE" }),
-      db.collection<MongoAssignment>("assignments").countDocuments({
-        employer_id: profile.id,
-        status: { $in: ["SELECTED", "CONFIRMED", "CHECKED_IN"] },
-      }),
+    const db = createAdminClient();
+    const [bizRes, jobsRes, assignsRes] = await Promise.all([
+      db
+        .from("businesses")
+        .select("name, category, address, locality, city, verification_status")
+        .eq("owner_id", profile.id)
+        .maybeSingle(),
+      db.from("jobs").select("id", { count: "exact", head: true }).eq("owner_id", profile.id).eq("status", "ACTIVE"),
+      db
+        .from("assignments")
+        .select("id", { count: "exact", head: true })
+        .eq("employer_id", profile.id)
+        .in("status", ["SELECTED", "CONFIRMED", "CHECKED_IN"]),
     ]);
-    business = bizDoc ? withoutMongoId(bizDoc) : null;
-    activeVacancies = jobsCount;
-    activeAssignments = assignsCount;
+    business = (bizRes.data as Pick<Business, "name" | "category" | "address" | "locality" | "city" | "verification_status"> | null) ?? null;
+    activeVacancies = jobsRes.count ?? 0;
+    activeAssignments = assignsRes.count ?? 0;
   } catch {
     business = null;
   }

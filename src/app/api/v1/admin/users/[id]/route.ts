@@ -1,10 +1,7 @@
-import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { recordAuditLog } from "@/lib/audit";
 import { getJobApiContext, readJson } from "@/lib/jobs/api";
-import { serializeMongo } from "@/lib/mongodb/client";
-import type { MongoAdminAction, MongoProfile } from "@/lib/mongodb/models";
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -18,35 +15,36 @@ export async function PATCH(request: NextRequest, { params }: Context) {
   const context = await getJobApiContext(request, "admin", { allowIncompleteOnboarding: true });
   if ("response" in context) return context.response;
   const parsed = userModerationSchema.safeParse(await readJson(request));
-  if (!parsed.success) return context.client.finish(NextResponse.json({ error: "Choose suspend or reinstate." }, { status: 400 }));
-  if (id === context.user.id) return context.client.finish(NextResponse.json({ error: "Cannot moderate your own admin account." }, { status: 409 }));
+  if (!parsed.success) {
+    return context.client.finish(NextResponse.json({ error: "Choose suspend or reinstate." }, { status: 400 }));
+  }
+  if (id === context.user.id) {
+    return context.client.finish(NextResponse.json({ error: "Cannot moderate your own admin account." }, { status: 409 }));
+  }
 
   try {
     const suspend = parsed.data.action === "suspend";
-    const now = new Date();
-    const updated = await context.db.collection<MongoProfile>("profiles").findOneAndUpdate(
-      { _id: id },
-      {
-        $set: {
-          is_suspended: suspend,
-          suspended_reason: suspend ? parsed.data.reason ?? "Suspended by ShiftNear moderation." : null,
-          updated_at: now.toISOString(),
-        },
-      },
-      { returnDocument: "after" },
-    );
+    const { data: updated, error } = await context.db
+      .from("profiles")
+      .update({
+        is_suspended: suspend,
+        suspended_reason: suspend ? parsed.data.reason ?? "Suspended by ShiftNear moderation." : null,
+      })
+      .eq("id", id)
+      .select("*")
+      .maybeSingle();
+
+    if (error) throw error;
     if (!updated) return context.client.finish(NextResponse.json({ error: "User not found." }, { status: 404 }));
 
-    await context.db.collection<MongoAdminAction>("admin_actions").insertOne({
-      _id: randomUUID(),
-      id: randomUUID(),
+    await context.db.from("admin_actions").insert({
       admin_id: context.user.id,
       action_type: suspend ? "USER_SUSPENDED" : "USER_REINSTATED",
       target_type: "user",
       target_id: id,
       notes: parsed.data.reason ?? null,
-      created_at: now,
     });
+
     await recordAuditLog(context.db, {
       actorId: context.user.id,
       actorRole: "admin",
@@ -56,7 +54,7 @@ export async function PATCH(request: NextRequest, { params }: Context) {
       details: { reason: parsed.data.reason ?? null },
     });
 
-    return context.client.finish(NextResponse.json({ user: serializeMongo(updated) }));
+    return context.client.finish(NextResponse.json({ user: updated }));
   } catch {
     return context.client.finish(NextResponse.json({ error: "Could not update user status." }, { status: 503 }));
   }

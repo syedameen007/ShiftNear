@@ -1,6 +1,4 @@
-import { randomUUID } from "node:crypto";
-import type { Db } from "mongodb";
-import type { MongoNotification, MongoNotificationPreferences } from "@/lib/mongodb/models";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import type { NotificationPreferences, NotificationType } from "@/types/database";
 
 export function defaultNotificationPreferences(userId: string): NotificationPreferences {
@@ -54,7 +52,7 @@ export function isNotificationAllowedByPreferences(
 }
 
 export async function createNotification(
-  db: Db,
+  db: SupabaseClient,
   params: {
     userId: string;
     type: NotificationType;
@@ -65,37 +63,37 @@ export async function createNotification(
     dedupeKey?: string;
   },
 ): Promise<{ created: boolean; id?: string }> {
-  const prefsDoc = await db
-    .collection<MongoNotificationPreferences>("notification_preferences")
-    .findOne({ _id: params.userId });
-  const prefs = prefsDoc ?? defaultNotificationPreferences(params.userId);
+  const { data: prefsDoc } = await db
+    .from("notification_preferences")
+    .select("*")
+    .eq("user_id", params.userId)
+    .maybeSingle();
+
+  const prefs = (prefsDoc as NotificationPreferences | null) ?? defaultNotificationPreferences(params.userId);
   if (!isNotificationAllowedByPreferences(params.type, prefs)) {
     return { created: false };
   }
 
-  const now = new Date();
-  const id = randomUUID();
-  const doc: MongoNotification = {
-    _id: id,
-    id,
-    user_id: params.userId,
-    type: params.type,
-    title: params.title,
-    body: params.body,
-    action_url: params.actionUrl ?? null,
-    metadata: params.metadata,
-    is_read: false,
-    read_at: null,
-    dedupe_key: params.dedupeKey ?? null,
-    created_at: now,
-  };
+  const { data, error } = await db
+    .from("notifications")
+    .insert({
+      user_id: params.userId,
+      type: params.type,
+      title: params.title,
+      body: params.body,
+      action_url: params.actionUrl ?? null,
+      metadata: params.metadata ?? {},
+      is_read: false,
+      read_at: null,
+      dedupe_key: params.dedupeKey ?? null,
+    })
+    .select("id")
+    .single();
 
-  try {
-    await db.collection<MongoNotification>("notifications").insertOne(doc);
-    return { created: true, id };
-  } catch (error: unknown) {
-    const code = typeof error === "object" && error !== null && "code" in error ? (error as { code?: number }).code : undefined;
-    if (code === 11000) return { created: false };
+  if (error) {
+    if (error.code === "23505") return { created: false };
     throw error;
   }
+
+  return { created: true, id: (data as { id: string }).id };
 }

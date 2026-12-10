@@ -9,16 +9,16 @@ import { cn } from "@/lib/utils";
 
 type Role = "worker" | "employer";
 
-export function AuthForm({ initialRole, configured }: { initialRole: Role; configured: boolean }) {
+export function AuthForm({ initialRole, configured, initialError }: { initialRole: Role; configured: boolean; initialError?: string | null }) {
   const router = useRouter();
   const [role, setRole] = useState<Role>(initialRole);
-  const [phone, setPhone] = useState("+91");
+  const [email, setEmail] = useState("");
   const [token, setToken] = useState("");
-  const [step, setStep] = useState<"phone" | "code">("phone");
-  const [error, setError] = useState<string | null>(null);
+  const [step, setStep] = useState<"email" | "sent">("email");
+  const [error, setError] = useState<string | null>(initialError ?? null);
   const [busy, setBusy] = useState(false);
 
-  async function requestCode(event: FormEvent<HTMLFormElement>) {
+  async function requestVerification(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
     setBusy(true);
@@ -26,13 +26,13 @@ export function AuthForm({ initialRole, configured }: { initialRole: Role; confi
       const response = await fetch("/api/v1/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone, role }),
+        body: JSON.stringify({ email, role }),
       });
       const data: { error?: string } = await response.json();
-      if (!response.ok) throw new Error(data.error ?? "We could not send a code.");
-      setStep("code");
+      if (!response.ok) throw new Error(data.error ?? "We could not send a verification email.");
+      setStep("sent");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "We could not send a code.");
+      setError(cause instanceof Error ? cause.message : "We could not send a verification email.");
     } finally {
       setBusy(false);
     }
@@ -40,13 +40,13 @@ export function AuthForm({ initialRole, configured }: { initialRole: Role; confi
 
   async function verifyCode(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError(null);
+      setError(null);
     setBusy(true);
     try {
       const response = await fetch("/api/v1/auth/verify", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone, token }),
+        body: JSON.stringify({ email, token }),
       });
       const data: { error?: string; redirectTo?: string } = await response.json();
       if (!response.ok) throw new Error(data.error ?? "We could not verify that code.");
@@ -63,12 +63,12 @@ export function AuthForm({ initialRole, configured }: { initialRole: Role; confi
     <div className="space-y-6">
       {!configured ? (
         <div role="status" className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm leading-6 text-amber-950">
-          Phone sign-in and MongoDB Atlas are not configured yet. Add <code className="rounded bg-white px-1.5 py-0.5 font-mono text-xs">NEXT_PUBLIC_SUPABASE_URL</code>, <code className="rounded bg-white px-1.5 py-0.5 font-mono text-xs">NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY</code> and <code className="rounded bg-white px-1.5 py-0.5 font-mono text-xs">MONGODB_URI</code> to <code className="rounded bg-white px-1.5 py-0.5 font-mono text-xs">.env.local</code>, and configure an SMS provider in Supabase.
+          Supabase is not configured yet. Add <code className="rounded bg-white px-1.5 py-0.5 font-mono text-xs">NEXT_PUBLIC_SUPABASE_URL</code>, <code className="rounded bg-white px-1.5 py-0.5 font-mono text-xs">NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY</code> and <code className="rounded bg-white px-1.5 py-0.5 font-mono text-xs">SUPABASE_SERVICE_ROLE_KEY</code> to <code className="rounded bg-white px-1.5 py-0.5 font-mono text-xs">.env.local</code>, enable Email auth, and configure email delivery in Supabase.
         </div>
       ) : null}
 
-      {step === "phone" ? (
-        <form className="space-y-5" onSubmit={requestCode}>
+      {step === "email" ? (
+        <form className="space-y-5" onSubmit={requestVerification}>
           <fieldset disabled={!configured || busy}>
             <legend className="mb-3 text-sm font-semibold text-slate-800">I’m here to</legend>
             <div className="grid grid-cols-2 gap-3">
@@ -92,56 +92,57 @@ export function AuthForm({ initialRole, configured }: { initialRole: Role; confi
               ))}
             </div>
           </fieldset>
-          <label className="block space-y-2 text-sm font-semibold text-slate-800" htmlFor="phone">
-            Mobile number
+          <label className="block space-y-2 text-sm font-semibold text-slate-800" htmlFor="email">
+            Email address
             <Input
-              id="phone"
-              autoComplete="tel"
-              inputMode="tel"
-              value={phone}
-              onChange={(event) => setPhone(event.target.value)}
-              placeholder="+91 98765 43210"
+              id="email"
+              type="email"
+              autoComplete="email"
+              inputMode="email"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              placeholder="you@example.com"
               required
               disabled={!configured || busy}
             />
-            <span className="block text-xs font-normal text-slate-500">Include your country code. We’ll text you a one-time code.</span>
+            <span className="block text-xs font-normal text-slate-500">We’ll email you a secure verification link.</span>
           </label>
           {error ? <p role="alert" className="text-sm font-medium text-rose-700">{error}</p> : null}
           <Button type="submit" className="w-full" disabled={!configured || busy}>
             {busy ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : null}
-            Send one-time code <ArrowRight aria-hidden="true" className="size-4" />
+            Send verification email <ArrowRight aria-hidden="true" className="size-4" />
           </Button>
           <p className="text-center text-xs leading-5 text-slate-500">By continuing, you agree to use ShiftNear respectfully and for genuine local work.</p>
         </form>
       ) : (
-        <form className="space-y-5" onSubmit={verifyCode}>
-          <div className="rounded-2xl bg-emerald-50 p-4 text-sm leading-6 text-emerald-950">
-            Enter the six-digit code sent to <span className="font-semibold">{phone}</span>.
+        <div className="space-y-5">
+          <div role="status" className="rounded-2xl bg-emerald-50 p-4 text-sm leading-6 text-emerald-950">
+            We sent a verification email to <span className="font-semibold">{email}</span>. Open it in this browser and click the link to continue. If the email contains a six-digit code, you can enter it below.
           </div>
-          <label className="block space-y-2 text-sm font-semibold text-slate-800" htmlFor="otp">
-            One-time code
-            <Input
-              id="otp"
-              autoComplete="one-time-code"
-              inputMode="numeric"
-              maxLength={6}
-              value={token}
-              onChange={(event) => setToken(event.target.value.replace(/\D/g, "").slice(0, 6))}
-              placeholder="000000"
-              required
-              disabled={busy}
-              className="text-center text-xl tracking-[0.4em]"
-            />
-          </label>
-          {error ? <p role="alert" className="text-sm font-medium text-rose-700">{error}</p> : null}
-          <Button type="submit" className="w-full" disabled={busy || token.length !== 6}>
-            {busy ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : null}
-            Verify and continue <ArrowRight aria-hidden="true" className="size-4" />
-          </Button>
-          <button type="button" onClick={() => { setStep("phone"); setToken(""); setError(null); }} className="mx-auto flex items-center gap-2 rounded-lg px-2 py-1 text-sm font-semibold text-slate-600 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700">
-            <ArrowLeft aria-hidden="true" className="size-4" /> Change mobile number
+          <form className="space-y-5" onSubmit={verifyCode}>
+            <label className="block space-y-2 text-sm font-semibold text-slate-800" htmlFor="otp">
+              Verification code <span className="font-normal text-slate-500">(optional)</span>
+              <Input
+                id="otp"
+                autoComplete="one-time-code"
+                inputMode="numeric"
+                value={token}
+                onChange={(event) => setToken(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                placeholder="000000"
+                disabled={busy}
+                className="text-center text-xl tracking-[0.4em]"
+              />
+            </label>
+            {error ? <p role="alert" className="text-sm font-medium text-rose-700">{error}</p> : null}
+            <Button type="submit" className="w-full" disabled={busy || token.length !== 6}>
+              {busy ? <LoaderCircle aria-hidden="true" className="size-4 animate-spin" /> : null}
+              Verify with code <ArrowRight aria-hidden="true" className="size-4" />
+            </Button>
+          </form>
+          <button type="button" onClick={() => { setStep("email"); setToken(""); setError(null); }} className="mx-auto flex items-center gap-2 rounded-lg px-2 py-1 text-sm font-semibold text-slate-600 hover:text-slate-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700">
+            <ArrowLeft aria-hidden="true" className="size-4" /> Change email address
           </button>
-        </form>
+        </div>
       )}
     </div>
   );

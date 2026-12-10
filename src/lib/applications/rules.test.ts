@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { canWithdrawApplication, firstScheduledStart, makeWorkerApplicationSnapshot, nextApplicationStatus, remainingPositions } from "@/lib/applications/rules";
-import type { Profile, WorkerProfile } from "@/types/database";
-import type { MongoJobSchedule } from "@/lib/mongodb/models";
+import type { JobSchedule, Profile, WorkerProfile } from "@/types/database";
+
+type TestSchedule = Omit<JobSchedule, "start_at" | "end_at" | "created_at"> & {
+  start_at: string | Date | null;
+  end_at: string | Date | null;
+  created_at: string | Date;
+};
 
 const profile: Profile & { full_name: string } = {
   id: "worker-1", phone: "+919999999999", role: "worker", full_name: "Asha Rao", avatar_url: null,
@@ -28,19 +33,19 @@ describe("application workflow rules", () => {
   });
 
   it("resolves specific and recurring first shift starts in Bengaluru time", () => {
-    const specific = { kind: "SPECIFIC", start_at: new Date("2030-06-14T12:30:00.000Z") } as MongoJobSchedule;
+    const specific = { kind: "SPECIFIC", start_at: new Date("2030-06-14T12:30:00.000Z") } as TestSchedule;
     expect(firstScheduledStart([specific])?.toISOString()).toBe("2030-06-14T12:30:00.000Z");
     const recurring = {
       kind: "RECURRING", recurrence_start_date: "2030-06-14", recurrence_until: "2030-07-14", recurrence_days: [5, 6], start_time: "22:00",
-    } as MongoJobSchedule;
+    } as TestSchedule;
     expect(firstScheduledStart([recurring])?.toISOString()).toBe("2030-06-14T16:30:00.000Z");
   });
 
   it("only permits selected workers to withdraw before a known shift starts", () => {
-    const schedule = { kind: "SPECIFIC", start_at: new Date("2030-06-14T12:30:00.000Z") } as MongoJobSchedule;
+    const schedule = { kind: "SPECIFIC", start_at: new Date("2030-06-14T12:30:00.000Z") } as TestSchedule;
     expect(canWithdrawApplication("SELECTED", [schedule], new Date("2030-06-14T12:29:00.000Z"))).toBe(true);
     expect(canWithdrawApplication("SELECTED", [schedule], new Date("2030-06-14T12:30:00.000Z"))).toBe(false);
-    expect(canWithdrawApplication("SELECTED", [{ kind: "FLEXIBLE" } as MongoJobSchedule], new Date("2030-01-01T00:00:00.000Z"))).toBe(false);
+    expect(canWithdrawApplication("SELECTED", [{ kind: "FLEXIBLE" } as TestSchedule], new Date("2030-01-01T00:00:00.000Z"))).toBe(false);
     expect(canWithdrawApplication("APPLIED", [], new Date())).toBe(true);
   });
 

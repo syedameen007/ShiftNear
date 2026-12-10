@@ -327,6 +327,34 @@ export type Assignment = {
   updated_at: string;
 };
 
+export type AssignmentEvent = {
+  id: string;
+  assignment_id: string;
+  job_id: string;
+  actor_id: string;
+  actor_role: UserRole;
+  event_type: string;
+  from_status: string | null;
+  to_status: string;
+  note: string | null;
+  created_at: string;
+};
+
+export type AttendanceRecord = {
+  id: string;
+  assignment_id: string;
+  job_id: string;
+  worker_id: string;
+  employer_id: string;
+  status: "CHECKED_IN" | "COMPLETED" | "NO_SHOW" | "CANCELLED";
+  check_in_at: string | null;
+  check_out_at: string | null;
+  recorded_by: string;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
 export type PaymentRecord = {
   id: string;
   assignment_id: string;

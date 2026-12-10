@@ -1,10 +1,8 @@
-import { randomUUID } from "node:crypto";
-import type { Db } from "mongodb";
-import type { MongoAuditLog } from "@/lib/mongodb/models";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import type { UserRole } from "@/types/database";
 
 export async function recordAuditLog(
-  db: Db,
+  db: SupabaseClient,
   params: {
     actorId: string;
     actorRole: UserRole | "system";
@@ -14,16 +12,13 @@ export async function recordAuditLog(
     details?: Record<string, unknown>;
   },
 ) {
-  const id = randomUUID();
-  await db.collection<MongoAuditLog>("audit_logs").insertOne({
-    _id: id,
-    id,
+  const { error } = await db.from("audit_logs").insert({
     actor_id: params.actorId,
     actor_role: params.actorRole,
     action: params.action,
     resource_type: params.resourceType,
     resource_id: params.resourceId,
-    details: params.details,
-    created_at: new Date(),
+    details: params.details ?? {},
   });
+  if (error) throw error;
 }

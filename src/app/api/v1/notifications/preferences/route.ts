@@ -1,8 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getJobApiContext, readJson } from "@/lib/jobs/api";
-import { serializeMongo } from "@/lib/mongodb/client";
-import type { MongoNotificationPreferences } from "@/lib/mongodb/models";
 import { defaultNotificationPreferences } from "@/lib/notifications/service";
 
 const prefsSchema = z.object({
@@ -20,11 +18,15 @@ export async function GET(request: NextRequest) {
   if ("response" in context) return context.response;
 
   try {
-    const doc = await context.db
-      .collection<MongoNotificationPreferences>("notification_preferences")
-      .findOne({ _id: context.user.id });
+    const { data, error } = await context.db
+      .from("notification_preferences")
+      .select("*")
+      .eq("user_id", context.user.id)
+      .maybeSingle();
+
+    if (error) throw error;
     return context.client.finish(
-      NextResponse.json({ preferences: doc ? serializeMongo(doc) : defaultNotificationPreferences(context.user.id) }),
+      NextResponse.json({ preferences: data ?? defaultNotificationPreferences(context.user.id) }),
     );
   } catch {
     return context.client.finish(NextResponse.json({ error: "Could not load preferences." }, { status: 503 }));
@@ -40,27 +42,34 @@ export async function PATCH(request: NextRequest) {
   }
 
   try {
-    const now = new Date();
     const defaults = defaultNotificationPreferences(context.user.id);
-    const updated = await context.db.collection<MongoNotificationPreferences>("notification_preferences").findOneAndUpdate(
-      { _id: context.user.id },
-      {
-        $setOnInsert: {
-          _id: context.user.id,
+    const { data: existing } = await context.db
+      .from("notification_preferences")
+      .select("*")
+      .eq("user_id", context.user.id)
+      .maybeSingle();
+
+    const { data: updated, error } = await context.db
+      .from("notification_preferences")
+      .upsert(
+        {
           user_id: context.user.id,
-          job_matches: defaults.job_matches,
-          application_updates: defaults.application_updates,
-          messages: defaults.messages,
-          shift_reminders: defaults.shift_reminders,
-          vacancy_reminders: defaults.vacancy_reminders,
-          payments_and_reviews: defaults.payments_and_reviews,
-          push_enabled: defaults.push_enabled,
+          job_matches: existing?.job_matches ?? defaults.job_matches,
+          application_updates: existing?.application_updates ?? defaults.application_updates,
+          messages: existing?.messages ?? defaults.messages,
+          shift_reminders: existing?.shift_reminders ?? defaults.shift_reminders,
+          vacancy_reminders: existing?.vacancy_reminders ?? defaults.vacancy_reminders,
+          payments_and_reviews: existing?.payments_and_reviews ?? defaults.payments_and_reviews,
+          push_enabled: existing?.push_enabled ?? defaults.push_enabled,
+          ...parsed.data,
         },
-        $set: { ...parsed.data, updated_at: now },
-      },
-      { upsert: true, returnDocument: "after" },
-    );
-    return context.client.finish(NextResponse.json({ preferences: serializeMongo(updated) }));
+        { onConflict: "user_id" },
+      )
+      .select("*")
+      .single();
+
+    if (error) throw error;
+    return context.client.finish(NextResponse.json({ preferences: updated }));
   } catch {
     return context.client.finish(NextResponse.json({ error: "Could not save notification preferences." }, { status: 503 }));
   }
